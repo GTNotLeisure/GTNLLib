@@ -135,7 +135,11 @@ public enum AE2Icon implements IconSource {
     /**
      * {@link #MOVE_TO} pointing down, such as a face turned downwards.
      */
-    MOVE_TO_DOWN(64, 64, null);
+    MOVE_TO_DOWN(64, 64, null),
+    /**
+     * Question mark, such as help or a list of controls.
+     */
+    HELP(160, 16, GuiTextures.HELP);
 
     /**
      * Source coordinates within the AE2 icon sheet, in pixels.

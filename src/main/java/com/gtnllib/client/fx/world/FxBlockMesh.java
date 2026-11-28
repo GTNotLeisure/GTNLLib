@@ -10,6 +10,8 @@ import net.minecraft.client.renderer.RenderBlocks;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
+import net.minecraft.util.IIcon;
 import net.minecraft.world.World;
 import net.minecraftforge.client.ForgeHooksClient;
 
@@ -220,6 +222,21 @@ public class FxBlockMesh {
         GL14.glBlendColor(0, 0, 0, 0);
     }
 
+    // A block whose own renderer fails is still shown, as a plain cube with its item side texture, so nobody takes the
+    // gap for a spot that needs nothing.
+    private void drawPlain(RenderBlocks renderer, Block block, int x, int y, int z) {
+        try {
+            IIcon icon = block.getIcon(0, view.getBlockMetadata(x, y, z));
+            renderer.setOverrideBlockTexture(icon);
+            renderer.setRenderBounds(0, 0, 0, 1, 1, 1);
+            renderer.renderStandardBlock(Blocks.stone, x, y, z);
+        } catch (RuntimeException e) {
+            GTNLLib.LOG.debug("Could not draw a plain stand-in for {}", block, e);
+        } finally {
+            renderer.clearOverrideBlockTexture();
+        }
+    }
+
     private void compile(Section section) {
         section.dirty = false;
         if (section.list < 0) section.list = GL11.glGenLists(1);
@@ -227,10 +244,11 @@ public class FxBlockMesh {
         int ambientOcclusion = mc.gameSettings.ambientOcclusion;
         mc.gameSettings.ambientOcclusion = 0;
         RenderBlocks renderer = new RenderBlocks(view);
-        Tessellator tessellator = Tessellator.instance;
         EntityPlayer player = mc.thePlayer;
         World playerWorld = player == null ? null : player.worldObj;
         GL11.glNewList(section.list, GL11.GL_COMPILE);
+        // Angelica swaps in its own tessellator while a display list is open, so it is fetched only now.
+        Tessellator tessellator = Tessellator.instance;
         tessellator.setTranslation(0, 0, 0);
         tessellator.startDrawingQuads();
         try {
@@ -247,6 +265,7 @@ public class FxBlockMesh {
                         renderer.renderBlockByRenderType(block, xs[cell], ys[cell], zs[cell]);
                     } catch (RuntimeException e) {
                         GTNLLib.LOG.debug("Could not draw {} in a block mesh", block, e);
+                        if (pass == 0) drawPlain(renderer, block, xs[cell], ys[cell], zs[cell]);
                     }
                 }
             }
