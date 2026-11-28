@@ -59,6 +59,8 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     private long min, max = Long.MAX_VALUE, value, reset;
     private boolean inputValid = true;
     private LongConsumer listener = ignored -> {};
+    private LongSupplier fineStep;
+    private boolean arrows = true;
     private final Availability availability = new Availability();
     private final WheelStep wheelStep = new WheelStep();
 
@@ -101,10 +103,9 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
             .tooltipAutoUpdate(true)
             .tooltipBuilder(tooltip -> messages.forEach(tooltip::addLine));
         child(
-            field.left(() -> compact() ? ARROW_WIDTH + ARROW_GAP : scaled(FIELD_X), Measure.PIXEL)
+            field.left(() -> compact() ? arrowSpace() : scaled(FIELD_X), Measure.PIXEL)
                 .width(
-                    () -> compact() ? getArea().width - 2 * (ARROW_WIDTH + ARROW_GAP)
-                        : scaledWidth(FIELD_X, FIELD_WIDTH),
+                    () -> compact() ? getArea().width - 2 * arrowSpace() : scaledWidth(FIELD_X, FIELD_WIDTH),
                     Measure.PIXEL)
                 .top(() -> compact() ? 0 : FIELD_Y + centerShift(), Measure.PIXEL)
                 .height(() -> compact() ? getArea().height : AE2Theme.TEXT_FIELD_HEIGHT, Measure.PIXEL));
@@ -159,6 +160,21 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
 
     private boolean compact() {
         return getArea().height < HEIGHT;
+    }
+
+    private int arrowSpace() {
+        return arrows ? ARROW_WIDTH + ARROW_GAP : 0;
+    }
+
+    /**
+     * Shows or hides the {@code <} and {@code >} buttons of the single-row layout; without them the text field takes
+     * the whole width and the value changes by typing or, if enabled, the mouse wheel.
+     *
+     * @param arrows whether the single-row layout shows its arrow buttons; the default is {@code true}
+     */
+    public NumberEntryWidget arrows(boolean arrows) {
+        this.arrows = arrows;
+        return this;
     }
 
     private int scaled(int x) {
@@ -246,6 +262,18 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     }
 
     /**
+     * Replaces the step of the {@code <} and {@code >} buttons and the mouse wheel, which is 1, or 10 with Shift held.
+     * The supplier is read on every press, so it can depend on held keys; steps from it are added as they are, without
+     * the rounding the large step buttons apply.
+     *
+     * @param step supplier of a positive step, read on the client thread
+     */
+    public NumberEntryWidget fineStep(LongSupplier step) {
+        fineStep = step;
+        return this;
+    }
+
+    /**
      * Sets where the text sits inside the field, such as {@link Alignment#Center} for a centred number.
      *
      * @param alignment placement of the text inside the field; MUI2's default is {@link Alignment#CenterLeft}
@@ -280,16 +308,23 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     }
 
     private AE2Button arrow(int sign) {
-        return new AE2Button(() -> sign > 0 ? ">" : "<", () -> add(sign * fineStep())).available(this::isAvailable)
-            .setEnabledIf(widget -> compact());
+        return new AE2Button(() -> sign > 0 ? ">" : "<", () -> stepFine(sign)).available(this::isAvailable)
+            .setEnabledIf(widget -> compact() && arrows);
     }
 
     private static long[] steps() {
         return GuiScreen.isShiftKeyDown() || GuiScreen.isCtrlKeyDown() ? SHIFT_STEPS : STEPS;
     }
 
-    private static long fineStep() {
-        return GuiScreen.isShiftKeyDown() ? SHIFT_FINE_STEP : FINE_STEP;
+    private void stepFine(int sign) {
+        if (fineStep == null) {
+            add(sign * (GuiScreen.isShiftKeyDown() ? SHIFT_FINE_STEP : FINE_STEP));
+            return;
+        }
+        long current = inputValid ? value : 0;
+        long next = LongMath.saturatedAdd(current, sign * Math.max(1, fineStep.getAsLong()));
+        setText(Long.toString(Math.max(min, Math.min(max, next))));
+        validate(true);
     }
 
     private void reset() {
@@ -373,7 +408,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
         @Override
         public boolean onMouseScroll(UpOrDown scrollDirection, int amount) {
             return wheelStep.scroll(this, isAvailable(), scrollDirection, sign -> {
-                add(sign * fineStep());
+                stepFine(sign);
                 return true;
             });
         }
