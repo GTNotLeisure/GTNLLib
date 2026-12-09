@@ -56,7 +56,7 @@ Two rows are rules, not choices: in an AE2 screen a dropdown is always a `CycleD
 
 **Not in AE2 screens.** AE2 has nothing like `SortableListWidget`, `CategoryList`, `Expandable` or `ColorPickerDialog`, so there is no AE2 look to give them. The rows of a `SortableListWidget` and the `ColorPickerDialog` set MUI2's own textures when they are created. A `CategoryList` draws MUI2's arrows unless `setExpandedOverlay` and `setCollapsedOverlay` replace them, and MUI2 2.3.94 has no public way to add entries to one. An `Expandable` draws nothing of its own. Use them in other screens.
 
-`/gtnl_widgets` shows all three layers at work: pages 4 and 5 hold MUI2's own widgets after `polish`, page 6 compares MUI2's button and number input with GTNLLib's.
+`/gtnllib_widgets` shows all three layers at work: pages 4 and 5 hold MUI2's own widgets after `polish`, page 6 compares MUI2's button and number input with GTNLLib's.
 
 ## Quick Start
 
@@ -104,7 +104,7 @@ Two rows are rules, not choices: in an AE2 screen a dropdown is always a `CycleD
 
 5. **Icons**: `AE2SettingIcon` has AE2 1.21's own setting icons (redstone, fuzzy, access, power units and more) under AE2's names; `AE2Icon` has general actions (add, refresh, close, ...). `IconSource.of(texture)` and `IconSource.of(itemStack)` take anything else.
 
-6. **See every widget at work**: type `/gtnl_widgets` in game. It opens a screen with all of these widgets, working, and buttons that switch it between the three AE2 skins and the default theme, plus a dialog in another theme.
+6. **See every widget at work**: type `/gtnllib_widgets` in game. It opens a screen with all of these widgets, working, and buttons that switch it between the three AE2 skins and the default theme, plus a dialog in another theme.
 
 ### A Complete Machine Screen
 
