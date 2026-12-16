@@ -14,12 +14,12 @@ public class WidgetGalleryCommand extends CommandBase {
 
     @Override
     public String getCommandName() {
-        return "gtnl_widgets";
+        return "gtnllib_widgets";
     }
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/gtnl_widgets";
+        return "/gtnllib_widgets";
     }
 
     @Override

@@ -15,12 +15,12 @@ public class TextEffectPreviewCommand extends CommandBase {
 
     @Override
     public String getCommandName() {
-        return "gtnl_texteffects";
+        return "gtnllib_texteffects";
     }
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/gtnl_texteffects";
+        return "/gtnllib_texteffects";
     }
 
     @Override

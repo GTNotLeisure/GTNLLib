@@ -721,6 +721,15 @@ public class WidgetGallery {
     // MUI2 2.3.94's CategoryList has no public way to add entries.
     private static class Category extends CategoryList {
 
+        @Override
+        public boolean layoutWidgets() {
+            if (!super.layoutWidgets()) return false;
+            // A collapsed category skips its entries, but MUI2 still waits for their parent layout pass.
+            for (IWidget entry : getChildren()) entry.resizer()
+                .updateResized();
+            return true;
+        }
+
         private void item(IWidget entry) {
             addChild(entry, -1);
         }
