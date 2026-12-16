@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.drawable.IDrawable;
+import com.cleanroommc.modularui.api.drawable.IKey;
 import com.cleanroommc.modularui.api.value.ILongValue;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetTheme;
@@ -156,6 +157,12 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
      */
     public boolean isEditing() {
         return field.isValid() && field.isFocused();
+    }
+
+    /** Adds a field hint after any validation messages. */
+    public NumberEntryWidget fieldHint(IKey hint) {
+        field.tooltipBuilder(lines -> lines.addLine(hint));
+        return this;
     }
 
     private boolean compact() {
