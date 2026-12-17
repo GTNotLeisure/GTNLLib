@@ -6,6 +6,7 @@ import java.util.function.DoubleSupplier;
 import com.cleanroommc.modularui.api.layout.IViewportStack;
 import com.cleanroommc.modularui.screen.ModularPanel;
 import com.cleanroommc.modularui.widget.sizer.Area;
+import com.cleanroommc.modularui.widgets.menu.Menu;
 
 public class PanelScale {
 
@@ -21,14 +22,43 @@ public class PanelScale {
     /** Keeps the container and recipe viewer aligned with a centered main panel. */
     public static void bindCentered(ModularPanel panel, DoubleSupplier requested) {
         Rectangle visible = new Rectangle();
-        panel.transform((widget, stack) -> centered(widget, stack, requested.getAsDouble()));
-        panel.onUpdateListener(widget -> {
-            Area area = widget.getArea();
+        panel.transform((widget, stack) -> {
             float scale = fit(widget, requested.getAsDouble());
-            int width = Math.round(area.width * scale), height = Math.round(area.height * scale);
-            visible.setBounds(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
+            Area area = widget.getArea();
+            if (visible.isEmpty()) {
+                // MUI registers the untransformed panel for NEI's per-slot checks.
+                var viewer = widget.getContext().getRecipeViewerSettings();
+                viewer.removeExclusionArea(widget);
+                viewer.addExclusionArea(visible);
+            }
+            project(visible, area, area, scale);
             widget.getScreen().getScreenWrapper().updateGuiArea(visible);
-        }, true);
+            scaleAround(stack, scale, area.width / 2f, area.height / 2f);
+        });
+    }
+
+    /** Exclude the menu contents, since their parent panel spans the entire screen. */
+    public static void bindMenu(Menu<?> menu, DoubleSupplier requested) {
+        ModularPanel panel = menu.getPanel();
+        var viewer = menu.getContext().getRecipeViewerSettings();
+        Rectangle visible = new Rectangle();
+        viewer.addExclusionArea(visible);
+        panel.onCloseAction(() -> viewer.removeExclusionArea(visible));
+        panel.transform((widget, stack) -> {
+            ModularPanel main = widget.getScreen().getMainPanel();
+            float scale = fit(main, requested.getAsDouble());
+            project(visible, menu.getArea(), main.getArea(), scale);
+            centered(widget, stack, scale);
+        });
+    }
+
+    private static void project(Rectangle visible, Area area, Area main, float scale) {
+        float cx = main.x + main.width / 2f, cy = main.y + main.height / 2f;
+        int x = (int) Math.floor(cx + (area.x - cx) * scale);
+        int y = (int) Math.floor(cy + (area.y - cy) * scale);
+        int right = (int) Math.ceil(cx + (area.x + area.width - cx) * scale);
+        int bottom = (int) Math.ceil(cy + (area.y + area.height - cy) * scale);
+        visible.setBounds(x, y, right - x, bottom - y);
     }
 
     public static void centered(ModularPanel panel, IViewportStack stack, double requested) {

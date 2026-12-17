@@ -315,7 +315,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     }
 
     private AE2Button arrow(int sign) {
-        return new AE2Button(() -> sign > 0 ? ">" : "<", () -> stepFine(sign)).available(this::isAvailable)
+        return new AE2Button(() -> sign > 0 ? ">" : "<", () -> step(sign)).available(this::isAvailable)
             .setEnabledIf(widget -> compact() && arrows);
     }
 
@@ -323,7 +323,8 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
         return GuiScreen.isShiftKeyDown() || GuiScreen.isCtrlKeyDown() ? SHIFT_STEPS : STEPS;
     }
 
-    private void stepFine(int sign) {
+    /** Applies one compact button step in the given direction (-1 or 1), including the configured fine step. */
+    public void step(int sign) {
         if (fineStep == null) {
             add(sign * (GuiScreen.isShiftKeyDown() ? SHIFT_FINE_STEP : FINE_STEP));
             return;
@@ -415,7 +416,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
         @Override
         public boolean onMouseScroll(UpOrDown scrollDirection, int amount) {
             return wheelStep.scroll(this, isAvailable(), scrollDirection, sign -> {
-                stepFine(sign);
+                step(sign);
                 return true;
             });
         }

@@ -74,8 +74,28 @@ public class PaletteThemes {
     }
 
     public static String selected(String fallback) {
-        String id = chosen.get();
+        String id = resolveConfigurationValue(chosen.get());
         return THEMES.containsKey(id) ? id : fallback;
+    }
+
+    /** Returns the language key used to display one of the built-in AE2 theme choices. */
+    public static String configurationValue(String themeId) {
+        return switch (themeId) {
+            case AE2Theme.LIGHT_ID -> "gtnllib.widget_gallery.theme.light";
+            case AE2Theme.DARK_ID -> "gtnllib.widget_gallery.theme.dark";
+            case AE2Theme.DARK_PURPLE_ID -> "gtnllib.widget_gallery.theme.purple";
+            default -> themeId;
+        };
+    }
+
+    /** Resolves a displayed theme choice to its registered theme identifier. */
+    public static String resolveConfigurationValue(String value) {
+        return switch (value) {
+            case "gtnllib.widget_gallery.theme.light" -> AE2Theme.LIGHT_ID;
+            case "gtnllib.widget_gallery.theme.dark" -> AE2Theme.DARK_ID;
+            case "gtnllib.widget_gallery.theme.purple" -> AE2Theme.DARK_PURPLE_ID;
+            default -> value;
+        };
     }
 
     public static ThemePalette palette(String id) {
