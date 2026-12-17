@@ -137,6 +137,18 @@ public enum AE2Icon implements IconSource {
      */
     MOVE_TO_DOWN(64, 64, null),
     /**
+     * Ruler and arrow for showing dimensions.
+     */
+    DIMENSIONS(80, 64, null),
+    /**
+     * Grid overlay.
+     */
+    GRID(96, 64, null),
+    /**
+     * Hidden measurement guides.
+     */
+    GUIDES_OFF(112, 64, null),
+    /**
      * Question mark, such as help or a list of controls.
      */
     HELP(160, 16, GuiTextures.HELP);
