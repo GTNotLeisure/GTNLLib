@@ -61,7 +61,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     private boolean inputValid = true;
     private LongConsumer listener = ignored -> {};
     private LongSupplier fineStep;
-    private boolean arrows = true;
+    private boolean arrows = true, plusMinus;
     private final Availability availability = new Availability();
     private final WheelStep wheelStep = new WheelStep();
 
@@ -181,6 +181,18 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
      */
     public NumberEntryWidget arrows(boolean arrows) {
         this.arrows = arrows;
+        return this;
+    }
+
+    /** Use minus and plus labels on the compact step buttons. */
+    public NumberEntryWidget plusMinus() {
+        plusMinus = true;
+        return this;
+    }
+
+    /** Set the text color of valid, editable values. */
+    public NumberEntryWidget textColor(int color) {
+        field.setTextColor(color);
         return this;
     }
 
@@ -315,7 +327,8 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     }
 
     private AE2Button arrow(int sign) {
-        return new AE2Button(() -> sign > 0 ? ">" : "<", () -> step(sign)).available(this::isAvailable)
+        return new AE2Button(() -> plusMinus ? sign > 0 ? "+" : "-" : sign > 0 ? ">" : "<", () -> step(sign))
+            .available(this::isAvailable)
             .setEnabledIf(widget -> compact() && arrows);
     }
 

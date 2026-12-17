@@ -17,6 +17,7 @@ import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.drawable.GuiDraw;
 import com.cleanroommc.modularui.drawable.ItemDrawable;
+import com.cleanroommc.modularui.drawable.Stencil;
 import com.cleanroommc.modularui.integration.recipeviewer.RecipeViewerIngredientProvider;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetThemeEntry;
@@ -276,7 +277,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private final Object2IntOpenHashMap<String> counts = new Object2IntOpenHashMap<>();
     private Object expanded;
     private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH;
-    private boolean revealSelected, numberWheel;
+    private boolean revealSelected, numberWheel, scrollLabels;
     private final Scrollbar scrollbar = new Scrollbar(() -> scroll, this::maxScroll, this::scrollTo)
         .plainBar(PlainLook.THIN_SCROLL_BAR, this::visibleRows);
 
@@ -293,6 +294,12 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
                 .top(0)
                 .heightRel(1f)
                 .width(SCROLLBAR));
+    }
+
+    /** Scroll overflowing row labels between their ends while keeping icons and details fixed. */
+    public IconRowList scrollLabels(boolean enabled) {
+        scrollLabels = enabled;
+        return this;
     }
 
     /**
@@ -580,11 +587,30 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             String detail = row.detail == null ? "" : row.detail;
             int detailWidth = detail.isEmpty() ? 0 : font.getStringWidth(detail) + 3, textY = top + textTop;
             if (!detail.isEmpty()) font.drawString(detail, right - detailWidth + 3, textY, detailColor, shadow);
-            String text = font.trimStringToWidth(row.text, Math.max(0, right - detailWidth - textLeft));
-            if (row.header) AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, rowRight);
-            else font.drawString(text, textLeft, textY, textColor, shadow);
+            int room = right - detailWidth - textLeft;
+            if (room <= 0) continue;
+            if (row.header) {
+                String text = font.trimStringToWidth(row.text, room);
+                AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, rowRight);
+            } else if (scrollLabels) {
+                int overflow = font.getStringWidth(row.text) - room;
+                if (overflow > 0) {
+                    Stencil.apply(textLeft, top, room, rowHeight, context);
+                    font.drawString(row.text, textLeft - scrollOffset(overflow), textY, textColor, shadow);
+                    Stencil.remove();
+                } else font.drawString(row.text, textLeft, textY, textColor, shadow);
+            } else font.drawString(font.trimStringToWidth(row.text, room), textLeft, textY, textColor, shadow);
         }
         GL11.glColor4f(1f, 1f, 1f, 1f);
+    }
+
+    private static int scrollOffset(int overflow) {
+        // Pause at both ends and keep longer labels moving at a readable speed.
+        long duration = Math.max(900L, overflow * 32L);
+        long half = duration + 1000L;
+        long phase = Minecraft.getSystemTime() % (2 * half);
+        long elapsed = Math.min(phase, 2 * half - phase) - 500L;
+        return (int) (Math.min(duration, Math.max(0L, elapsed)) * overflow / duration);
     }
 
     // Set through a call so that other mods read the marker colors at run time instead of compiling their values in.

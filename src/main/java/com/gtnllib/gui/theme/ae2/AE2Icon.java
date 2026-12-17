@@ -151,7 +151,19 @@ public enum AE2Icon implements IconSource {
     /**
      * Question mark, such as help or a list of controls.
      */
-    HELP(160, 16, GuiTextures.HELP);
+    HELP(160, 16, GuiTextures.HELP),
+    /**
+     * Chunk boundaries.
+     */
+    CHUNKS(128, 64, null),
+    /**
+     * Stacked layers.
+     */
+    LAYERS(144, 64, null),
+    /**
+     * Light and dark theme selection.
+     */
+    THEME(160, 64, null);
 
     /**
      * Source coordinates within the AE2 icon sheet, in pixels.
