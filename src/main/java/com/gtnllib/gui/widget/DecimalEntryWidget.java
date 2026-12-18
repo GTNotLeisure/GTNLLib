@@ -6,6 +6,8 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.regex.Pattern;
 
+import org.jetbrains.annotations.NotNull;
+
 import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.utils.Alignment;
@@ -18,7 +20,7 @@ public class DecimalEntryWidget extends TextFieldWidget {
     private final DoubleConsumer save;
     private final double min, max, step, fineStep;
     private final int decimals;
-    private double displayed = Double.NaN;
+    private double displayed = Double.NaN, reset = Double.NaN;
     private String formatted;
 
     public DecimalEntryWidget(DoubleSupplier source, DoubleConsumer save, double min, double max, int decimals,
@@ -33,6 +35,24 @@ public class DecimalEntryWidget extends TextFieldWidget {
         setTextAlignment(Alignment.Center);
         setPattern(Pattern.compile((min < 0 ? "-?" : "") + "[0-9]*(?:[.,][0-9]{0," + decimals + "})?"));
         value(new StringValue.Dynamic(this::display, this::commit));
+    }
+
+    /** Sets the value applied when right-clicking the field. */
+    public DecimalEntryWidget resetValue(double reset) {
+        this.reset = reset;
+        return this;
+    }
+
+    @Override
+    public @NotNull Result onMousePressed(int mouseButton) {
+        if (mouseButton == 1 && !Double.isNaN(reset) && isHovering()) {
+            apply(reset);
+            setText(display());
+            handler.clampCursors();
+            Interactable.playButtonClickSound();
+            return Result.SUCCESS;
+        }
+        return super.onMousePressed(mouseButton);
     }
 
     private String display() {

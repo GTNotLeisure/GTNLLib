@@ -13,7 +13,8 @@ public class PanelScale {
     private PanelScale() {}
 
     public static float fit(ModularPanel panel, double requested) {
-        Area screen = panel.getScreen().getScreenArea();
+        Area screen = panel.getScreen()
+            .getScreenArea();
         Area area = panel.getArea();
         float fit = Math.min((float) screen.width / area.width, (float) screen.height / area.height);
         return Math.min((float) requested, fit);
@@ -27,12 +28,15 @@ public class PanelScale {
             Area area = widget.getArea();
             if (visible.isEmpty()) {
                 // MUI registers the untransformed panel for NEI's per-slot checks.
-                var viewer = widget.getContext().getRecipeViewerSettings();
+                var viewer = widget.getContext()
+                    .getRecipeViewerSettings();
                 viewer.removeExclusionArea(widget);
                 viewer.addExclusionArea(visible);
             }
             project(visible, area, area, scale);
-            widget.getScreen().getScreenWrapper().updateGuiArea(visible);
+            widget.getScreen()
+                .getScreenWrapper()
+                .updateGuiArea(visible);
             scaleAround(stack, scale, area.width / 2f, area.height / 2f);
         });
     }
@@ -40,12 +44,14 @@ public class PanelScale {
     /** Exclude the menu contents, since their parent panel spans the entire screen. */
     public static void bindMenu(Menu<?> menu, DoubleSupplier requested) {
         ModularPanel panel = menu.getPanel();
-        var viewer = menu.getContext().getRecipeViewerSettings();
+        var viewer = menu.getContext()
+            .getRecipeViewerSettings();
         Rectangle visible = new Rectangle();
         viewer.addExclusionArea(visible);
         panel.onCloseAction(() -> viewer.removeExclusionArea(visible));
         panel.transform((widget, stack) -> {
-            ModularPanel main = widget.getScreen().getMainPanel();
+            ModularPanel main = widget.getScreen()
+                .getMainPanel();
             float scale = fit(main, requested.getAsDouble());
             project(visible, menu.getArea(), main.getArea(), scale);
             centered(widget, stack, scale);
@@ -62,7 +68,8 @@ public class PanelScale {
     }
 
     public static void centered(ModularPanel panel, IViewportStack stack, double requested) {
-        ModularPanel main = panel.getScreen().getMainPanel();
+        ModularPanel main = panel.getScreen()
+            .getMainPanel();
         Area bounds = main.getArea();
         scaleAround(
             stack,

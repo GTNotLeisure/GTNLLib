@@ -125,7 +125,7 @@ public enum AE2Icon implements IconSource {
      */
     ARROW_DOWN(16, 64, GuiTextures.ARROW_DOWN),
     /**
-     * Two opposite vertical arrows, such as flipping upside down.
+     * Vertical mirror (hollow top triangle, dashed horizontal axis, solid bottom triangle).
      */
     FLIP_VERTICAL(32, 64, null),
     /**
@@ -163,7 +163,11 @@ public enum AE2Icon implements IconSource {
     /**
      * Light and dark theme selection.
      */
-    THEME(160, 64, null);
+    THEME(160, 64, null),
+    /**
+     * Horizontal mirror (hollow left triangle, dashed vertical axis, solid right triangle).
+     */
+    MIRROR_HORIZONTAL(176, 64, null);
 
     /**
      * Source coordinates within the AE2 icon sheet, in pixels.

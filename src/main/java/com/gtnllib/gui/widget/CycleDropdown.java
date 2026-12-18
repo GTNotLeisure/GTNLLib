@@ -13,6 +13,7 @@ import com.cleanroommc.modularui.api.drawable.IDrawable;
 import com.cleanroommc.modularui.api.drawable.IKey;
 import com.cleanroommc.modularui.api.value.IValue;
 import com.cleanroommc.modularui.api.widget.IWidget;
+import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.drawable.ItemDrawable;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetTheme;
@@ -52,7 +53,7 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
     private final WheelStep wheelStep = new WheelStep();
     private T shown;
     private int menuWidth;
-    private boolean centredText;
+    private boolean centredText, ascendingWheel;
 
     /**
      * Creates an empty dropdown. Set its value, its option widgets ({@code optionToWidget}) and its
@@ -77,7 +78,23 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
 
     @Override
     public @NotNull Result onMousePressed(int mouseButton) {
-        return availability.press(() -> super.onMousePressed(mouseButton));
+        return availability.press(() -> {
+            if (mouseButton == 1) {
+                if (isOpen()) closeMenu(false);
+                if (cycle(1)) {
+                    Interactable.playButtonClickSound();
+                    return Result.SUCCESS;
+                }
+                return Result.IGNORE;
+            }
+            return super.onMousePressed(mouseButton);
+        });
+    }
+
+    /** When enabled, scrolling up moves to the next option (matching numeric steppers). */
+    public CycleDropdown<T> ascendingWheel(boolean ascending) {
+        this.ascendingWheel = ascending;
+        return this;
     }
 
     @Override
@@ -215,7 +232,8 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         IValue<T> value = getValue();
         if (value == null || choices.isEmpty()) return false;
         int index = Math.max(0, choices.indexOf(value.getValue()));
-        setValue(choices.get(Math.floorMod(index - sign, choices.size())), true);
+        int delta = ascendingWheel ? sign : -sign;
+        setValue(choices.get(Math.floorMod(index + delta, choices.size())), true);
         return true;
     }
 
@@ -261,9 +279,12 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
             .childPadding(2);
         if (icon != null) row.child(
             new ItemDrawable(icon).asWidget()
+                .addTooltipLine(name)
                 .size(OPTION_HEIGHT, OPTION_HEIGHT));
+        // ScrollingTextWidget resets its delay while building the overflow tooltip.
         return row.child(
             new ScrollingTextWidget(IKey.str(name)).alignment(alignment)
+                .tooltipBuilder(tooltip -> tooltip.showUpTimer(0))
                 .expanded()
                 .heightRel(1f));
     }

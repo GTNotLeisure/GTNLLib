@@ -327,7 +327,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     }
 
     private AE2Button arrow(int sign) {
-        return new AE2Button(() -> plusMinus ? sign > 0 ? "+" : "-" : sign > 0 ? ">" : "<", () -> step(sign))
+        return new AE2Button(() -> plusMinus ? sign > 0 ? "+" : "-" : sign > 0 ? ">" : "<", () -> step(sign)).repeat()
             .available(this::isAvailable)
             .setEnabledIf(widget -> compact() && arrows);
     }
