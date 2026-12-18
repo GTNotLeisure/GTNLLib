@@ -56,6 +56,7 @@ public class FxBlockMesh {
 
     public final FxBlockView view = new FxBlockView();
     private final List<Section> sections = new ArrayList<>();
+    private final IntArrayList modelCells = new IntArrayList();
     private Object key;
     private int[] xs = new int[0], ys = new int[0], zs = new int[0];
 
@@ -237,6 +238,16 @@ public class FxBlockMesh {
         }
     }
 
+    protected boolean hasModel(Block block) {
+        return false;
+    }
+
+    /**
+     * Appends static models for visible cells selected by {@link #hasModel} to the current display list.
+     * The list is reused across sections. Restore the block atlas after drawing with another texture.
+     */
+    protected void renderModels(IntArrayList cells) {}
+
     private void compile(Section section) {
         section.dirty = false;
         if (section.list < 0) section.list = GL11.glGenLists(1);
@@ -251,6 +262,7 @@ public class FxBlockMesh {
         Tessellator tessellator = Tessellator.instance;
         tessellator.setTranslation(0, 0, 0);
         tessellator.startDrawingQuads();
+        modelCells.clear();
         try {
             // Some renderers (GT multiblock fronts) look tile entities up in the player's world at the drawn position.
             if (player != null) player.worldObj = view.source;
@@ -260,6 +272,10 @@ public class FxBlockMesh {
                     int cell = section.cells.getInt(i);
                     if (view.shown != null && !view.shown[cell]) continue;
                     Block block = view.getBlock(xs[cell], ys[cell], zs[cell]);
+                    if (hasModel(block)) {
+                        if (pass == 0) modelCells.add(cell);
+                        continue;
+                    }
                     if (!block.canRenderInPass(pass)) continue;
                     try {
                         renderer.renderBlockByRenderType(block, xs[cell], ys[cell], zs[cell]);
@@ -273,6 +289,7 @@ public class FxBlockMesh {
             ForgeHooksClient.setRenderPass(-1);
             try {
                 tessellator.draw();
+                if (!modelCells.isEmpty()) renderModels(modelCells);
             } catch (RuntimeException e) {
                 GTNLLib.LOG.debug("Could not finish a block mesh section", e);
             } finally {
