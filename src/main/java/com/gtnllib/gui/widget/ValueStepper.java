@@ -44,7 +44,8 @@ public class ValueStepper extends ParentWidget<ValueStepper>
                 .sizeRel(1f)
                 .childPadding(1)
                 .child(
-                    new AE2Button(() -> "<", () -> step.accept(-1)).available(this::isAvailable)
+                    new AE2Button(() -> "<", () -> step.accept(-1)).repeat()
+                        .available(this::isAvailable)
                         .width(ARROW_WIDTH)
                         .heightRel(1f))
                 .child(
@@ -52,7 +53,8 @@ public class ValueStepper extends ParentWidget<ValueStepper>
                         .expanded()
                         .heightRel(1f))
                 .child(
-                    new AE2Button(() -> ">", () -> step.accept(1)).available(this::isAvailable)
+                    new AE2Button(() -> ">", () -> step.accept(1)).repeat()
+                        .available(this::isAvailable)
                         .width(ARROW_WIDTH)
                         .heightRel(1f)));
     }

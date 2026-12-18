@@ -1,5 +1,7 @@
 package com.gtnllib.gui.widget;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
@@ -29,9 +31,11 @@ public class VerticalButtonBar extends ParentWidget<VerticalButtonBar> implement
      */
     public static final int WIDTH = 21, PITCH = 22, OVERLAP = 2;
     private static final int BUTTON_X = 3, BUTTON_Y = 3, EDGES = 6, BUTTON_GAP = PITCH - AE2Theme.ICON_BUTTON_HEIGHT,
-        PANEL_OUTLINE = 1, BORDER_SAMPLE = 16;
+        SECTION_GAP = 4, PANEL_OUTLINE = 1, BORDER_SAMPLE = 16;
     private final IDrawable panelBackground = AE2PanelPainter.panelBackground(this, 0, 0);
-    private int buttonWidth = AE2Theme.ICON_BUTTON_WIDTH, buttonHeight, shownButtons;
+    private final Set<IWidget> breaksBefore = new HashSet<>();
+    private int buttonWidth = AE2Theme.ICON_BUTTON_WIDTH, buttonHeight, shownButtons, shownBreaks;
+    private boolean breakNext;
 
     /**
      * Creates an empty bar; add buttons with {@code button} and {@code toggle}.
@@ -91,7 +95,17 @@ public class VerticalButtonBar extends ParentWidget<VerticalButtonBar> implement
      * @param widget widget to add, not added anywhere else
      */
     public VerticalButtonBar add(Widget<?> widget) {
+        if (breakNext) {
+            breaksBefore.add(widget);
+            breakNext = false;
+        }
         child(widget);
+        return this;
+    }
+
+    /** Inserts a small visual gap before the next button added to group related controls. */
+    public VerticalButtonBar gap() {
+        breakNext = true;
         return this;
     }
 
@@ -118,6 +132,8 @@ public class VerticalButtonBar extends ParentWidget<VerticalButtonBar> implement
 
     @Override
     public boolean removeAll() {
+        breaksBefore.clear();
+        breakNext = false;
         boolean changed = super.removeAll();
         if (changed) layoutButtons();
         return changed;
@@ -176,19 +192,22 @@ public class VerticalButtonBar extends ParentWidget<VerticalButtonBar> implement
     }
 
     private void layoutButtons() {
-        int shown = 0;
+        int shown = 0, breaks = 0;
         for (IWidget button : getChildren()) {
             if (!button.isEnabled()) continue;
-            int slot = shown++;
+            if (shown > 0 && breaksBefore.contains(button)) breaks++;
+            int slot = shown++, extra = breaks * SECTION_GAP;
             button.resizer()
                 .left(BUTTON_X)
-                .top(() -> BUTTON_Y + slot * pitch(), Measure.PIXEL)
+                .top(() -> BUTTON_Y + slot * pitch() + extra, Measure.PIXEL)
                 .width(buttonWidth)
                 .height(this::buttonHeight, Measure.PIXEL);
         }
         shownButtons = shown;
-        width(BUTTON_X + buttonWidth)
-            .height(() -> shownButtons == 0 ? 0 : shownButtons * pitch() + EDGES, Measure.PIXEL);
+        shownBreaks = breaks;
+        width(BUTTON_X + buttonWidth).height(
+            () -> shownButtons == 0 ? 0 : shownButtons * pitch() + shownBreaks * SECTION_GAP + EDGES,
+            Measure.PIXEL);
         if (isValid()) scheduleResize();
     }
 

@@ -125,7 +125,7 @@ public enum AE2Icon implements IconSource {
      */
     ARROW_DOWN(16, 64, GuiTextures.ARROW_DOWN),
     /**
-     * Two opposite vertical arrows, such as flipping upside down.
+     * Vertical mirror (hollow top triangle, dashed horizontal axis, solid bottom triangle).
      */
     FLIP_VERTICAL(32, 64, null),
     /**
@@ -135,7 +135,39 @@ public enum AE2Icon implements IconSource {
     /**
      * {@link #MOVE_TO} pointing down, such as a face turned downwards.
      */
-    MOVE_TO_DOWN(64, 64, null);
+    MOVE_TO_DOWN(64, 64, null),
+    /**
+     * Ruler and arrow for showing dimensions.
+     */
+    DIMENSIONS(80, 64, null),
+    /**
+     * Grid overlay.
+     */
+    GRID(96, 64, null),
+    /**
+     * Hidden measurement guides.
+     */
+    GUIDES_OFF(112, 64, null),
+    /**
+     * Question mark, such as help or a list of controls.
+     */
+    HELP(160, 16, GuiTextures.HELP),
+    /**
+     * Chunk boundaries.
+     */
+    CHUNKS(128, 64, null),
+    /**
+     * Stacked layers.
+     */
+    LAYERS(144, 64, null),
+    /**
+     * Light and dark theme selection.
+     */
+    THEME(160, 64, null),
+    /**
+     * Horizontal mirror (hollow left triangle, dashed vertical axis, solid right triangle).
+     */
+    MIRROR_HORIZONTAL(176, 64, null);
 
     /**
      * Source coordinates within the AE2 icon sheet, in pixels.

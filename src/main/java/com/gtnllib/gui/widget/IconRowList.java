@@ -17,6 +17,7 @@ import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.drawable.GuiDraw;
 import com.cleanroommc.modularui.drawable.ItemDrawable;
+import com.cleanroommc.modularui.drawable.Stencil;
 import com.cleanroommc.modularui.integration.recipeviewer.RecipeViewerIngredientProvider;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetThemeEntry;
@@ -79,10 +80,10 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     public static class Row {
 
         private ItemStack icon;
-        private String text, detail = "";
+        private String text, detail = "", tooltip;
         private int color = TEXT, detailColor;
         private boolean selected, header, available = true;
-        private Runnable click, secondary;
+        private Runnable click, secondary, doubleClick;
         private List<Row> options;
         private Boolean checked;
         private Numeric number;
@@ -96,6 +97,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         private Row copy() {
             Row copy = new Row(icon, text);
             copy.detail = detail;
+            copy.tooltip = tooltip;
             copy.color = color;
             copy.detailColor = detailColor;
             copy.selected = selected;
@@ -103,6 +105,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             copy.available = available;
             copy.click = click;
             copy.secondary = secondary;
+            copy.doubleClick = doubleClick;
             copy.options = options;
             copy.checked = checked;
             copy.number = number;
@@ -233,6 +236,20 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             return row;
         }
 
+        /** Returns a copy of this row that runs the action on a left double-click. */
+        public Row onDoubleClick(Runnable action) {
+            Row row = copy();
+            row.doubleClick = action;
+            return row;
+        }
+
+        /** Returns a copy of this row that shows a tooltip line when hovered. */
+        public Row withTooltip(String tooltip) {
+            Row row = copy();
+            row.tooltip = tooltip;
+            return row;
+        }
+
         /**
          * Returns a copy of this row whose detail alone is drawn in another color; {@link #GOOD} and {@link #BAD}
          * follow the AE2 theme like row colors do.
@@ -275,8 +292,9 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private final List<Object> identities = new ArrayList<>();
     private final Object2IntOpenHashMap<String> counts = new Object2IntOpenHashMap<>();
     private Object expanded;
-    private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH;
-    private boolean revealSelected, numberWheel;
+    private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH, lastClickIndex = -1;
+    private long lastClickAt;
+    private boolean revealSelected, numberWheel, scrollLabels;
     private final Scrollbar scrollbar = new Scrollbar(() -> scroll, this::maxScroll, this::scrollTo)
         .plainBar(PlainLook.THIN_SCROLL_BAR, this::visibleRows);
 
@@ -288,11 +306,23 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
      */
     public IconRowList(Supplier<List<Row>> source) {
         this.source = source;
+        tooltipAutoUpdate(true).tooltipBuilder(lines -> {
+            int index = hoveredRow();
+            if (index < 0 || index >= rows.size()) return;
+            String tip = rows.get(index).tooltip;
+            if (tip != null && !tip.isEmpty()) lines.addLine(tip);
+        });
         child(
             scrollbar.right(0)
                 .top(0)
                 .heightRel(1f)
                 .width(SCROLLBAR));
+    }
+
+    /** Scroll overflowing row labels between their ends while keeping icons and details fixed. */
+    public IconRowList scrollLabels(boolean enabled) {
+        scrollLabels = enabled;
+        return this;
     }
 
     /**
@@ -580,11 +610,30 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             String detail = row.detail == null ? "" : row.detail;
             int detailWidth = detail.isEmpty() ? 0 : font.getStringWidth(detail) + 3, textY = top + textTop;
             if (!detail.isEmpty()) font.drawString(detail, right - detailWidth + 3, textY, detailColor, shadow);
-            String text = font.trimStringToWidth(row.text, Math.max(0, right - detailWidth - textLeft));
-            if (row.header) AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, rowRight);
-            else font.drawString(text, textLeft, textY, textColor, shadow);
+            int room = right - detailWidth - textLeft;
+            if (room <= 0) continue;
+            if (row.header) {
+                String text = font.trimStringToWidth(row.text, room);
+                AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, rowRight);
+            } else if (scrollLabels) {
+                int overflow = font.getStringWidth(row.text) - room;
+                if (overflow > 0) {
+                    Stencil.apply(textLeft, top, room, rowHeight, context);
+                    font.drawString(row.text, textLeft - scrollOffset(overflow), textY, textColor, shadow);
+                    Stencil.remove();
+                } else font.drawString(row.text, textLeft, textY, textColor, shadow);
+            } else font.drawString(font.trimStringToWidth(row.text, room), textLeft, textY, textColor, shadow);
         }
         GL11.glColor4f(1f, 1f, 1f, 1f);
+    }
+
+    private static int scrollOffset(int overflow) {
+        // Pause at both ends and keep longer labels moving at a readable speed.
+        long duration = Math.max(900L, overflow * 32L);
+        long half = duration + 1000L;
+        long phase = Minecraft.getSystemTime() % (2 * half);
+        long elapsed = Math.min(phase, 2 * half - phase) - 500L;
+        return (int) (Math.min(duration, Math.max(0L, elapsed)) * overflow / duration);
     }
 
     // Set through a call so that other mods read the marker colors at run time instead of compiling their values in.
@@ -616,8 +665,13 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         if (row.options != null) {
             expanded = isExpanded(identities.get(index)) ? null : identities.get(index);
             Interactable.playButtonClickSound();
-        } else if (row.click != null) {
-            row.click.run();
+        } else if (row.click != null || row.doubleClick != null) {
+            long now = Minecraft.getSystemTime();
+            boolean dbl = row.doubleClick != null && index == lastClickIndex && now - lastClickAt <= 350L;
+            lastClickIndex = dbl ? -1 : index;
+            lastClickAt = now;
+            if (row.click != null) row.click.run();
+            if (dbl) row.doubleClick.run();
             if (nested.getBoolean(index)) expanded = null;
             Interactable.playButtonClickSound();
         }
