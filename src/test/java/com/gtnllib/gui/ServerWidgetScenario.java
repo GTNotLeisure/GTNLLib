@@ -42,6 +42,7 @@ import com.gtnllib.gui.widget.AECheckbox;
 import com.gtnllib.gui.widget.Breadcrumb;
 import com.gtnllib.gui.widget.CloseButton;
 import com.gtnllib.gui.widget.CycleDropdown;
+import com.gtnllib.gui.widget.DecimalEntryWidget;
 import com.gtnllib.gui.widget.Divider;
 import com.gtnllib.gui.widget.FadingNotice;
 import com.gtnllib.gui.widget.FillBar;
@@ -94,6 +95,8 @@ public class ServerWidgetScenario implements Runnable {
             .value(3)
             .available(() -> false);
         new NumberEntryWidget().size(64, 16);
+        new DecimalEntryWidget(() -> 1, value -> {}, 0.5, 1.5, 2, 0.1, 0.01).resetValue(1)
+            .wheel(true);
         new ListRow(() -> "Row").checkbox(() -> true, () -> {})
             .available(() -> false);
         ListRow.header(() -> "Header");

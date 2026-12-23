@@ -31,6 +31,7 @@ import com.cleanroommc.modularui.widget.ParentWidget;
 import com.cleanroommc.modularui.widget.SingleChildWidget;
 import com.cleanroommc.modularui.widget.Widget;
 import com.gtnllib.gui.widget.CycleDropdown;
+import com.gtnllib.gui.widget.DecimalEntryWidget;
 import com.gtnllib.gui.widget.IWheelStep;
 import com.gtnllib.gui.widget.NumberEntryWidget;
 import com.gtnllib.gui.widget.StepSlider;
@@ -69,7 +70,10 @@ public class WidgetRulesTest {
         "SlideSwitch",
         "StepSlider");
     private static final Set<String> CLIENT_ONLY = names("GhostItemSlot"),
-        LIST_SCROLLERS = names("IconRowList", "Scrollbar"), LAST_CHILD_SETTERS = names("PageTabs", "VerticalButtonBar");
+        LIST_SCROLLERS = names("GTNLListWidget", "IconRowList", "Scrollbar"),
+        LAST_CHILD_SETTERS = names("PageTabs", "VerticalButtonBar");
+    // Scrollbar only checks whether a drag was released outside it.
+    private static final Set<String> BUTTON_READERS = names("PressRepeat", "Scrollbar");
     private static final Set<Class<?>> BARE_BASES = new HashSet<>(
         Arrays.asList(
             AbstractWidget.class,
@@ -155,7 +159,8 @@ public class WidgetRulesTest {
                 name + " swallows a press itself: route it through Availability "
                     + "(for another use, such as a swallowed key, allow the file here)");
             if (!name.equals("PressRepeat")) assertFalse(
-                text.contains("Mouse.isButtonDown") || text.contains("System.currentTimeMillis"),
+                text.contains("System.currentTimeMillis")
+                    || text.contains("Mouse.isButtonDown") && !BUTTON_READERS.contains(name),
                 name + " times a held press itself: use PressRepeat "
                     + "(for a timer that has nothing to do with a held button, allow the file here)");
             if (text.contains("boolean onMouseScroll(") && !LIST_SCROLLERS.contains(name)) assertTrue(
@@ -218,6 +223,7 @@ public class WidgetRulesTest {
     public void wheelOff() throws IOException {
         List<IWheelStep<?>> wheels = Arrays.asList(
             new CycleDropdown<>("wheel_rule", String.class),
+            new DecimalEntryWidget(() -> 1, value -> {}, 0.5, 1.5, 2, 0.1, 0.01),
             new NumberEntryWidget(),
             new StepSlider(),
             new ValueStepper(() -> "LV", step -> {}));

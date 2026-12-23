@@ -14,7 +14,7 @@ import com.cleanroommc.modularui.utils.Alignment;
 import com.cleanroommc.modularui.value.StringValue;
 import com.cleanroommc.modularui.widgets.textfield.TextFieldWidget;
 
-public class DecimalEntryWidget extends TextFieldWidget {
+public class DecimalEntryWidget extends TextFieldWidget implements IWheelStep<DecimalEntryWidget> {
 
     private final DoubleSupplier source;
     private final DoubleConsumer save;
@@ -22,6 +22,7 @@ public class DecimalEntryWidget extends TextFieldWidget {
     private final int decimals;
     private double displayed = Double.NaN, reset = Double.NaN;
     private String formatted;
+    private final WheelStep wheelStep = new WheelStep();
 
     public DecimalEntryWidget(DoubleSupplier source, DoubleConsumer save, double min, double max, int decimals,
         double step, double fineStep) {
@@ -35,6 +36,11 @@ public class DecimalEntryWidget extends TextFieldWidget {
         setTextAlignment(Alignment.Center);
         setPattern(Pattern.compile((min < 0 ? "-?" : "") + "[0-9]*(?:[.,][0-9]{0," + decimals + "})?"));
         value(new StringValue.Dynamic(this::display, this::commit));
+    }
+
+    @Override
+    public WheelStep wheelStep() {
+        return wheelStep;
     }
 
     /** Sets the value applied when right-clicking the field. */
@@ -87,8 +93,9 @@ public class DecimalEntryWidget extends TextFieldWidget {
 
     @Override
     public boolean onMouseScroll(UpOrDown direction, int amount) {
-        if (!isBelowMouse() || !areAncestorsEnabled()) return false;
-        step(direction.modifier);
-        return true;
+        return wheelStep.scroll(this, true, direction, sign -> {
+            step(sign);
+            return true;
+        });
     }
 }
