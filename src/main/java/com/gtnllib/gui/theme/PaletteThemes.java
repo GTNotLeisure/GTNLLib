@@ -78,7 +78,10 @@ public class PaletteThemes {
         return THEMES.containsKey(id) ? id : fallback;
     }
 
-    /** Returns the language key used to display one of the built-in AE2 theme choices. */
+    /**
+     * Returns the language key used to display one of the built-in AE2 theme choices. Config files store it, so a
+     * renamed key has to keep resolving below.
+     */
     public static String configurationValue(String themeId) {
         return switch (themeId) {
             case AE2Theme.LIGHT_ID -> "gtnllib.widget_gallery.theme.light";
