@@ -58,6 +58,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     private final List<String> messages = new ObjectArrayList<>();
     private String text = "0";
     private long min, max = Long.MAX_VALUE, value, reset;
+    private int decimalPlaces;
     private boolean inputValid = true;
     private LongConsumer listener = ignored -> {};
     private LongSupplier fineStep;
@@ -209,6 +210,23 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     }
 
     /**
+     * Displays a fixed-point value. Bounds, steps and listeners still use the smallest integral unit.
+     * For example, with three decimal places the value 1250 is displayed as 1.25.
+     */
+    public NumberEntryWidget decimalPlaces(int places) {
+        if (places < 0 || places > 9) throw new IllegalArgumentException("Invalid decimal precision");
+        decimalPlaces = places;
+        return value(value);
+    }
+
+    private String format(long units) {
+        return decimalPlaces == 0 ? Long.toString(units)
+            : BigDecimal.valueOf(units, decimalPlaces)
+                .stripTrailingZeros()
+                .toPlainString();
+    }
+
+    /**
      * Sets inclusive bounds and revalidates the current text without changing it or notifying the listener.
      *
      * @param min minimum accepted value
@@ -229,7 +247,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
      * @param value value to display; values outside the bounds remain visible as invalid input
      */
     public NumberEntryWidget value(long value) {
-        setText(Long.toString(value));
+        setText(format(value));
         validate(false);
         return this;
     }
@@ -344,19 +362,19 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
         }
         long current = inputValid ? value : 0;
         long next = LongMath.saturatedAdd(current, sign * Math.max(1, fineStep.getAsLong()));
-        setText(Long.toString(Math.max(min, Math.min(max, next))));
+        setText(format(Math.max(min, Math.min(max, next))));
         validate(true);
     }
 
     private void reset() {
-        setText(Long.toString(Math.max(min, Math.min(max, reset))));
+        setText(format(Math.max(min, Math.min(max, reset))));
         validate(true);
     }
 
     private void add(long delta) {
         long current = inputValid ? value : 0;
         long next = current == 1 && delta > 1 ? delta : LongMath.saturatedAdd(current, delta);
-        setText(Long.toString(Math.max(min, Math.min(max, next))));
+        setText(format(Math.max(min, Math.min(max, next))));
         validate(true);
     }
 
@@ -370,16 +388,17 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
         long previous = value;
         messages.clear();
         BigDecimal number = parse(text);
+        if (number != null && decimalPlaces != 0) number = number.movePointRight(decimalPlaces);
         if (number == null) messages.add(tr("invalid"));
         else if (number.stripTrailingZeros()
-            .scale() > 0) messages.add(tr("whole"));
-        else if (number.compareTo(BigDecimal.valueOf(min)) < 0) messages.add(tr("min", min));
-        else if (number.compareTo(BigDecimal.valueOf(max)) > 0) messages.add(tr("max", max));
+            .scale() > 0) messages.add(decimalPlaces == 0 ? tr("whole") : tr("precision", decimalPlaces));
+        else if (number.compareTo(BigDecimal.valueOf(min)) < 0) messages.add(tr("min", format(min)));
+        else if (number.compareTo(BigDecimal.valueOf(max)) > 0) messages.add(tr("max", format(max)));
         inputValid = messages.isEmpty();
         if (!inputValid) return;
         value = number.longValueExact();
-        if (!INTEGER.matcher(text.strip())
-            .matches()) messages.add("= " + value);
+        if (!text.strip()
+            .equals(format(value))) messages.add("= " + format(value));
         if (notify && (!wasValid || previous != value)) listener.accept(value);
     }
 

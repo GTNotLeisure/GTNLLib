@@ -60,6 +60,10 @@ public class ShaderEffect {
         previousProgram = 0;
     }
 
+    public void uniform1i(String uniform, int value) {
+        if (program != null) GL20.glUniform1i(program.uniform(uniform), value);
+    }
+
     public void uniform1f(String uniform, float value) {
         if (program != null) program.uniform1f(uniform, value);
     }
