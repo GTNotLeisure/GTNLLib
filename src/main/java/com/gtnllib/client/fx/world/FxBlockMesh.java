@@ -56,7 +56,7 @@ public class FxBlockMesh {
 
     public final FxBlockView view = new FxBlockView();
     private final List<Section> sections = new ArrayList<>();
-    private final IntArrayList modelCells = new IntArrayList();
+    private final IntArrayList modelCells = new IntArrayList(), drawnCells = new IntArrayList();
     private Object key;
     private int[] xs = new int[0], ys = new int[0], zs = new int[0];
 
@@ -102,6 +102,7 @@ public class FxBlockMesh {
         this.ys = ys;
         this.zs = zs;
         view.source = source;
+        view.cells.ensureCapacity(xs.length);
         Long2ObjectOpenHashMap<Section> open = new Long2ObjectOpenHashMap<>();
         for (int cell = 0; cell < xs.length; cell++) {
             view.cells.put(FxVoxelOutline.pack(xs[cell], ys[cell], zs[cell]), cell);
@@ -125,7 +126,8 @@ public class FxBlockMesh {
         if (shown == null && view.shown == null) return;
         view.shown = shown;
         for (Section section : sections) {
-            long signature = 0;
+            // Never 0, which stands for a section that was compiled before any mask.
+            long signature = 1;
             for (int i = 0; i < section.cells.size(); i++) {
                 int cell = section.cells.getInt(i);
                 if (shown == null || shown[cell]) signature = signature * 31 + cell + 1;
@@ -135,6 +137,13 @@ public class FxBlockMesh {
                 section.dirty = true;
             }
         }
+    }
+
+    /**
+     * Compiles every section again, for a mask that also bares blocks of sections which show the same as before.
+     */
+    public void refresh() {
+        for (Section section : sections) section.dirty = true;
     }
 
     /**
@@ -248,6 +257,20 @@ public class FxBlockMesh {
      */
     protected void renderModels(IntArrayList cells) {}
 
+    // Nothing of such a block can be seen, and its renderer would find that out much more slowly.
+    private boolean isEnclosed(int x, int y, int z) {
+        return isFull(x - 1, y, z) && isFull(x + 1, y, z)
+            && isFull(x, y - 1, z)
+            && isFull(x, y + 1, z)
+            && isFull(x, y, z - 1)
+            && isFull(x, y, z + 1);
+    }
+
+    private boolean isFull(int x, int y, int z) {
+        return view.getBlock(x, y, z)
+            .isOpaqueCube();
+    }
+
     private void compile(Section section) {
         section.dirty = false;
         if (section.list < 0) section.list = GL11.glGenLists(1);
@@ -263,14 +286,19 @@ public class FxBlockMesh {
         tessellator.setTranslation(0, 0, 0);
         tessellator.startDrawingQuads();
         modelCells.clear();
+        drawnCells.clear();
+        for (int i = 0; i < section.cells.size(); i++) {
+            int cell = section.cells.getInt(i);
+            if (view.cellAt(xs[cell], ys[cell], zs[cell]) >= 0 && !isEnclosed(xs[cell], ys[cell], zs[cell]))
+                drawnCells.add(cell);
+        }
         try {
             // Some renderers (GT multiblock fronts) look tile entities up in the player's world at the drawn position.
             if (player != null) player.worldObj = view.source;
             for (int pass = 0; pass < 2; pass++) {
                 ForgeHooksClient.setRenderPass(pass);
-                for (int i = 0; i < section.cells.size(); i++) {
-                    int cell = section.cells.getInt(i);
-                    if (view.shown != null && !view.shown[cell]) continue;
+                for (int i = 0; i < drawnCells.size(); i++) {
+                    int cell = drawnCells.getInt(i);
                     Block block = view.getBlock(xs[cell], ys[cell], zs[cell]);
                     if (hasModel(block)) {
                         if (pass == 0) modelCells.add(cell);

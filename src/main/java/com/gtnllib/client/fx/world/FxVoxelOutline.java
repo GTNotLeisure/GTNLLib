@@ -1,5 +1,7 @@
 package com.gtnllib.client.fx.world;
 
+import java.util.BitSet;
+
 import net.minecraft.client.renderer.Tessellator;
 
 import org.lwjgl.opengl.GL11;
@@ -8,7 +10,6 @@ import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 
 /**
@@ -22,6 +23,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 public class FxVoxelOutline {
 
     private static final double LIFT = 0.003;
+    private static final int ALL = (1 << 9) - 1;
 
     private FxVoxelOutline() {}
 
@@ -66,23 +68,82 @@ public class FxVoxelOutline {
      * @return line vertices
      */
     public static float[] mergedLines(LongSet blocks) {
-        LongSet[] seen = { new LongOpenHashSet(), new LongOpenHashSet(), new LongOpenHashSet() };
         FloatArrayList lines = new FloatArrayList();
+        Grid grid = new Grid(blocks);
         LongIterator iterator = blocks.iterator();
         while (iterator.hasNext()) {
             long packed = iterator.nextLong();
             int x = unpackX(packed), y = unpackY(packed), z = unpackZ(packed);
             for (int axis = 0; axis < 3; axis++) {
+                int around = grid.around(x, y, z, axis);
+                if (around == ALL) continue;
                 for (int i = 0; i < 4; i++) {
-                    int first = i & 1, second = i >> 1;
-                    int cornerX = x + offset(axis, 0, first, second), cornerY = y + offset(axis, 1, first, second),
-                        cornerZ = z + offset(axis, 2, first, second);
-                    if (seen[axis].add(pack(cornerX, cornerY, cornerZ)))
-                        edge(lines, blocks, cornerX, cornerY, cornerZ, axis);
+                    int first = i & 1, second = i >> 1, cells = 0;
+                    for (int cell = 0; cell < 4; cell++)
+                        cells |= (around >> first + (cell & 1) + 3 * (second + (cell >> 1)) & 1) << cell;
+                    // Up to four blocks share an edge, and the first of them draws it.
+                    if ((cells & (1 << 3 - i) - 1) == 0) edge(
+                        lines,
+                        cells,
+                        x + offset(axis, 0, first, second),
+                        y + offset(axis, 1, first, second),
+                        z + offset(axis, 2, first, second),
+                        axis);
                 }
             }
         }
         return lines.toFloatArray();
+    }
+
+    /** Which blocks are in the set, as bits where the set is compact enough for that. */
+    private static class Grid {
+
+        private static final long MOST = 1L << 26;
+
+        private final LongSet blocks;
+        private final BitSet bits;
+        private int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, sizeX, sizeY;
+
+        private Grid(LongSet blocks) {
+            this.blocks = blocks;
+            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+            LongIterator iterator = blocks.iterator();
+            while (iterator.hasNext()) {
+                long packed = iterator.nextLong();
+                int x = unpackX(packed), y = unpackY(packed), z = unpackZ(packed);
+                minX = Math.min(minX, x - 1);
+                minY = Math.min(minY, y - 1);
+                minZ = Math.min(minZ, z - 1);
+                maxX = Math.max(maxX, x + 1);
+                maxY = Math.max(maxY, y + 1);
+                maxZ = Math.max(maxZ, z + 1);
+            }
+            sizeX = maxX - minX + 1;
+            sizeY = maxY - minY + 1;
+            double volume = (double) sizeX * sizeY * (maxZ - minZ + 1);
+            bits = !blocks.isEmpty() && volume <= MOST ? new BitSet((int) volume) : null;
+            if (bits == null) return;
+            iterator = blocks.iterator();
+            while (iterator.hasNext()) {
+                long packed = iterator.nextLong();
+                bits.set(index(unpackX(packed), unpackY(packed), unpackZ(packed)));
+            }
+        }
+
+        private int index(int x, int y, int z) {
+            return ((z - minZ) * sizeY + y - minY) * sizeX + x - minX;
+        }
+
+        /** The 3 by 3 blocks around one, seen along the axis. */
+        private int around(int x, int y, int z, int axis) {
+            int around = 0;
+            for (int cell = 0; cell < 9; cell++) {
+                int first = cell % 3 - 1, second = cell / 3 - 1, nx = x + offset(axis, 0, first, second),
+                    ny = y + offset(axis, 1, first, second), nz = z + offset(axis, 2, first, second);
+                if (bits == null ? blocks.contains(pack(nx, ny, nz)) : bits.get(index(nx, ny, nz))) around |= 1 << cell;
+            }
+            return around;
+        }
     }
 
     /**
@@ -154,27 +215,15 @@ public class FxVoxelOutline {
         return coordinate == (axis + 1) % 3 ? first : second;
     }
 
-    private static void edge(FloatArrayList lines, LongSet blocks, int x, int y, int z, int axis) {
-        int count = 0, shiftFirst = 0, shiftSecond = 0;
-        boolean low = false, high = false;
-        for (int i = 0; i < 4; i++) {
-            int first = (i & 1) - 1, second = (i >> 1) - 1;
-            boolean filled = blocks.contains(
-                pack(
-                    x + offset(axis, 0, first, second),
-                    y + offset(axis, 1, first, second),
-                    z + offset(axis, 2, first, second)));
-            if (i == 0) low = filled;
-            if (i == 3) high = filled;
-            if (filled) {
-                count++;
-            } else {
-                shiftFirst += first == 0 ? 1 : -1;
-                shiftSecond += second == 0 ? 1 : -1;
-            }
-        }
-        boolean diagonal = count == 2 && low == high;
+    private static void edge(FloatArrayList lines, int cells, int x, int y, int z, int axis) {
+        int count = Integer.bitCount(cells), shiftFirst = 0, shiftSecond = 0;
+        boolean diagonal = count == 2 && (cells & 1) == cells >> 3;
         if (count != 1 && count != 3 && !diagonal) return;
+        for (int i = 0; i < 4; i++) {
+            if ((cells >> i & 1) != 0) continue;
+            shiftFirst += (i & 1) * 2 - 1;
+            shiftSecond += (i >> 1) * 2 - 1;
+        }
         double liftFirst = Integer.signum(shiftFirst) * LIFT, liftSecond = Integer.signum(shiftSecond) * LIFT;
         double startX = x + lift(axis, 0, liftFirst, liftSecond), startY = y + lift(axis, 1, liftFirst, liftSecond),
             startZ = z + lift(axis, 2, liftFirst, liftSecond);

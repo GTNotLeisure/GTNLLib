@@ -28,6 +28,13 @@ public class FxGlow implements AutoCloseable {
     private boolean unavailable;
 
     /**
+     * Compiles the shader ahead of time, or the first glow costs one long frame.
+     */
+    public static void prepare() {
+        if (FxShaders.BLUR.begin()) FxShaders.BLUR.end();
+    }
+
+    /**
      * Redirects drawing into the glow buffer, cleared to black, until {@link #end(float, float, int)}.
      *
      * @return false when the glow cannot be drawn; then draw nothing and do not call {@code end}
