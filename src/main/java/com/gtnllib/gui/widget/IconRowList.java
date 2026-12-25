@@ -22,6 +22,7 @@ import com.cleanroommc.modularui.integration.recipeviewer.RecipeViewerIngredient
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetThemeEntry;
 import com.cleanroommc.modularui.widget.ParentWidget;
+import com.cleanroommc.modularui.widget.Widget;
 import com.gtnllib.gui.theme.AE2Theme;
 import com.gtnllib.gui.theme.ae2.AE2ListRowPainter;
 import com.gtnllib.gui.theme.ae2.AE2Look;
@@ -82,12 +83,14 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         private ItemStack icon;
         private String text, detail = "", tooltip;
         private int color = TEXT, detailColor;
-        private boolean selected, header, available = true;
+        private boolean selected, header, keepOpen, available = true;
         private Runnable click, secondary, doubleClick;
         private List<Row> options;
         private Boolean checked;
         private Numeric number;
         private Object key;
+        private Widget<?> control;
+        private int controlWidth;
 
         private Row(ItemStack icon, String text) {
             this.icon = icon;
@@ -110,6 +113,9 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             copy.checked = checked;
             copy.number = number;
             copy.key = key;
+            copy.keepOpen = keepOpen;
+            copy.control = control;
+            copy.controlWidth = controlWidth;
             return copy;
         }
 
@@ -264,6 +270,34 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         }
 
         /**
+         * Returns a copy of this dropdown row that stays open when one of its options is clicked, for options the
+         * player goes through one after the other. While such a dropdown is open, only its selected option is
+         * highlighted.
+         *
+         * @return the new row
+         */
+        public Row keepOpen() {
+            Row row = copy();
+            row.keepOpen = true;
+            return row;
+        }
+
+        /**
+         * Returns a copy of this row with a widget against its right end, such as a button in a header; a header's line
+         * ends before it. Pass the same widget every time the row is built.
+         *
+         * @param control widget; its size and place are set by the list
+         * @param width   widget width in pixels
+         * @return the new row
+         */
+        public Row withControl(Widget<?> control, int width) {
+            Row row = copy();
+            row.control = control;
+            row.controlWidth = width;
+            return row;
+        }
+
+        /**
          * Identifies this row across updates. Use a unique stable key to keep dropdowns and numeric edits attached to
          * the same row when labels or ordering change.
          *
@@ -287,6 +321,8 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private final List<Row> entryRows = new ArrayList<>();
     private final IntList entryTops = new IntArrayList();
     private final List<Object> entryIdentities = new ArrayList<>();
+    private final List<Widget<?>> controls = new ArrayList<>();
+    private final IntList controlTops = new IntArrayList();
     private final List<Row> rows = new ArrayList<>();
     private final BooleanList nested = new BooleanArrayList();
     private final List<Object> identities = new ArrayList<>();
@@ -338,6 +374,16 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     }
 
     /**
+     * Moves the view by a number of rows with the next update. Call it from the row supplier when rows appear or vanish
+     * above the view, so that the player keeps seeing the same rows.
+     *
+     * @param rows rows to move down, negative to move up
+     */
+    public void scrollBy(int rows) {
+        scroll = Math.max(0, scroll + rows);
+    }
+
+    /**
      * Scrolls, once the list has been laid out, so that the first selected row sits in the middle of the view.
      */
     public IconRowList revealSelected() {
@@ -383,6 +429,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private void resizeEntries() {
         for (NumberEntryWidget entry : entries) entry.size(numberWidth, rowHeight - 2);
         entryTops.replaceAll(top -> -1);
+        controlTops.replaceAll(top -> -1);
         scheduleResize();
     }
 
@@ -499,7 +546,35 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             entryRows.set(i, null);
             entryIdentities.set(i, null);
         }
-        if (moved) scheduleResize();
+        if (placeControls() || moved) scheduleResize();
+    }
+
+    private boolean placeControls() {
+        boolean moved = false;
+        int last = Math.min(visibleRows(), rows.size() - scroll);
+        for (Widget<?> control : controls) {
+            boolean shown = false;
+            for (int i = 0; i < last && !shown; i++) shown = rows.get(scroll + i).control == control;
+            control.setEnabled(shown);
+        }
+        for (int i = 0; i < last; i++) {
+            Row row = rows.get(scroll + i);
+            if (row.control == null) continue;
+            int index = controls.indexOf(row.control), top = edge + i * rowHeight + 1;
+            if (index < 0) {
+                index = controls.size();
+                controls.add(row.control);
+                controlTops.add(-1);
+                addChild(row.control, -1);
+            }
+            if (controlTops.getInt(index) == top) continue;
+            controlTops.set(index, top);
+            row.control.size(row.controlWidth, rowHeight - 2)
+                .right(gutter + 2)
+                .top(top);
+            moved = true;
+        }
+        return moved;
     }
 
     private void addEntry() {
@@ -537,6 +612,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             .right(themed ? 0 : AE2Look.WELL_EDGE);
         for (NumberEntryWidget entry : entries) entry.right(gutter + 2);
         entryTops.replaceAll(top -> -1);
+        controlTops.replaceAll(top -> -1);
     }
 
     @Override
@@ -583,12 +659,12 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
                 ? color(look, row.detailColor != 0 ? row.detailColor : row.color, look.listDetail())
                 : look.listMuted();
             if (nested.getBoolean(index)) GuiDraw.drawRect(edge, top, rowRight - edge, rowHeight, look.nested());
-            if (usable && row.selected) {
+            boolean selected = usable && row.selected && !(row.keepOpen && isExpanded(identities.get(index)));
+            if (selected) {
                 look.drawSelectedRow(left, top, rowRight - left, rowHeight);
                 textColor = detailColor = look.selectedText();
             }
-            if (lit && !row.header && !row.selected)
-                GuiDraw.drawRect(left, top, rowRight - left, rowHeight, look.hover());
+            if (lit && !row.header && !selected) GuiDraw.drawRect(left, top, rowRight - left, rowHeight, look.hover());
             int textLeft = left + 3;
             if (row.icon != null) {
                 new ItemDrawable(row.icon)
@@ -597,6 +673,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             }
             int right = textRight;
             if (row.number != null) right -= numberWidth + 2;
+            if (row.control != null) right -= row.controlWidth + 2;
             if (row.options != null) {
                 AE2PanelPainter.drawCaret(
                     textRight - CARET + 2,
@@ -614,7 +691,8 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             if (room <= 0) continue;
             if (row.header) {
                 String text = font.trimStringToWidth(row.text, room);
-                AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, rowRight);
+                int lineEnd = row.control == null ? rowRight : rowRight - row.controlWidth - 2;
+                AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, lineEnd);
             } else if (scrollLabels) {
                 int overflow = font.getStringWidth(row.text) - room;
                 if (overflow > 0) {
@@ -672,10 +750,16 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             lastClickAt = now;
             if (row.click != null) row.click.run();
             if (dbl) row.doubleClick.run();
-            if (nested.getBoolean(index)) expanded = null;
+            if (nested.getBoolean(index) && !dropdownOf(index).keepOpen) expanded = null;
             Interactable.playButtonClickSound();
         }
         return Result.SUCCESS;
+    }
+
+    private Row dropdownOf(int option) {
+        int index = option;
+        while (nested.getBoolean(index)) index--;
+        return rows.get(index);
     }
 
     @Override
