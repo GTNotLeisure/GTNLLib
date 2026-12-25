@@ -11,7 +11,6 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.item.ItemStack;
 
 import org.jetbrains.annotations.NotNull;
-import org.lwjgl.opengl.GL11;
 
 import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.widget.Interactable;
@@ -24,6 +23,7 @@ import com.cleanroommc.modularui.theme.WidgetThemeEntry;
 import com.cleanroommc.modularui.widget.ParentWidget;
 import com.cleanroommc.modularui.widget.Widget;
 import com.gtnllib.gui.theme.AE2Theme;
+import com.gtnllib.gui.theme.ae2.AE2Draw;
 import com.gtnllib.gui.theme.ae2.AE2ListRowPainter;
 import com.gtnllib.gui.theme.ae2.AE2Look;
 import com.gtnllib.gui.theme.ae2.AE2PanelPainter;
@@ -686,7 +686,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
                 right -= AE2ListRowPainter.drawCheckbox(look, textRight, top, rowHeight, row.checked, lit, usable) + 3;
             String detail = row.detail == null ? "" : row.detail;
             int detailWidth = detail.isEmpty() ? 0 : font.getStringWidth(detail) + 3, textY = top + textTop;
-            if (!detail.isEmpty()) font.drawString(detail, right - detailWidth + 3, textY, detailColor, shadow);
+            if (!detail.isEmpty()) AE2Draw.text(detail, right - detailWidth + 3, textY, detailColor, shadow);
             int room = right - detailWidth - textLeft;
             if (room <= 0) continue;
             if (row.header) {
@@ -697,12 +697,14 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
                 int overflow = font.getStringWidth(row.text) - room;
                 if (overflow > 0) {
                     Stencil.apply(textLeft, top, room, rowHeight, context);
-                    font.drawString(row.text, textLeft - scrollOffset(overflow), textY, textColor, shadow);
-                    Stencil.remove();
-                } else font.drawString(row.text, textLeft, textY, textColor, shadow);
-            } else font.drawString(font.trimStringToWidth(row.text, room), textLeft, textY, textColor, shadow);
+                    try {
+                        AE2Draw.text(row.text, textLeft - scrollOffset(overflow), textY, textColor, shadow);
+                    } finally {
+                        Stencil.remove();
+                    }
+                } else AE2Draw.text(row.text, textLeft, textY, textColor, shadow);
+            } else AE2Draw.text(font.trimStringToWidth(row.text, room), textLeft, textY, textColor, shadow);
         }
-        GL11.glColor4f(1f, 1f, 1f, 1f);
     }
 
     private static int scrollOffset(int overflow) {
