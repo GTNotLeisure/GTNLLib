@@ -1,13 +1,15 @@
 package com.gtnllib.client.fx.world;
 
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
 
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderBlocks;
-import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Blocks;
@@ -19,21 +21,29 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 
 import com.gtnllib.GTNLLib;
+import com.gtnllib.client.fx.world.FxBlockCells.Cube;
+import com.gtnllib.client.fx.world.FxBlockCells.Part;
 
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
 /**
- * Chosen blocks of a source world, drawn at their own positions from display lists. The blocks are split into
- * 16-block sections; a section is compiled once and again only when the blocks it shows change, and compiling is
- * spread over frames by a time budget. Call {@link #release()} when done, display lists are not freed otherwise.
+ * Chosen blocks of a source world, drawn at their own positions from vertex buffers. The blocks are split into
+ * 16-block sections, and compiling them is spread over frames by a time budget. Call {@link #release()} when done,
+ * the buffers are not freed otherwise.
+ * <p>
+ * {@link #slice} makes the mesh show a part of another one's blocks: it draws the other's faces wherever nothing is
+ * hidden and compiles only the sections at the cut.
  */
 @SideOnly(Side.CLIENT)
 public class FxBlockMesh {
 
-    public static final int MAX_BLOCKS = 250_000, PART_BLOCKS = 1024;
+    public static final int MAX_BLOCKS = 4_000_000, PART_BLOCKS = 1024;
+
+    private static final long SETTLED_NANOS = 250_000_000L, JOIN_NANOS = 3_000_000L;
+    private static final int WORTH_JOINING = 16;
 
     public static class Section {
 
@@ -42,108 +52,273 @@ public class FxBlockMesh {
          * crowded section is split into several parts with the same corner, each compiled on its own.
          */
         public final int x, y, z;
-        public final IntArrayList cells = new IntArrayList();
-        public int list = -1;
-        public boolean dirty = true;
-        public long signature;
+        public final IntArrayList cells;
+        private final Cube cube;
+        private final Section whole;
+        private Section next;
+        private FxBlockFaces drawn;
+        private boolean dirty = true, borrows;
 
-        public Section(int x, int y, int z) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
+        private Section(Part part) {
+            cube = part.cube();
+            x = cube.x;
+            y = cube.y;
+            z = cube.z;
+            cells = part.cells();
+            whole = null;
+        }
+
+        private Section(Section whole) {
+            this.whole = whole;
+            cube = whole.cube;
+            x = whole.x;
+            y = whole.y;
+            z = whole.z;
+            cells = whole.cells;
+        }
+
+        private FxBlockFaces shown() {
+            return borrows ? whole.drawn : drawn;
+        }
+
+        private void use(FxBlockFaces other) {
+            if (drawn != null) drawn.release();
+            drawn = other;
         }
     }
 
     public final FxBlockView view = new FxBlockView();
     private final List<Section> sections = new ArrayList<>();
-    private final IntArrayList modelCells = new IntArrayList(), drawnCells = new IntArrayList();
+    private List<Section> queue = sections;
+    private final List<FxBlockFaces> shownFaces = new ArrayList<>();
+    private final IntArrayList drawnCells = new IntArrayList(), blendedCells = new IntArrayList(),
+        modelCells = new IntArrayList();
     private Object key;
-    private int[] xs = new int[0], ys = new int[0], zs = new int[0];
+    private FxBlockMesh whole;
+    private FxBlockCells cells;
+    private Section[] firstOfCube;
+    private int[] hidden;
+    private int changes, settled = -1;
+    private long compiledAt;
+    private boolean loose;
+
+    /**
+     * Another number than before means that the mesh may look different now.
+     */
+    public int changes() {
+        return changes + (whole == null ? 0 : whole.changes);
+    }
 
     public int x(int cell) {
-        return xs[cell];
+        return cells.x(cell);
     }
 
     public int y(int cell) {
-        return ys[cell];
+        return cells.y(cell);
     }
 
     public int z(int cell) {
-        return zs[cell];
+        return cells.z(cell);
     }
 
     public int cellAt(int x, int y, int z) {
-        return view.cellAt(x, y, z);
+        return cells == null ? -1 : view.cellAt(x, y, z);
+    }
+
+    public boolean isShown(int cell) {
+        return cells != null && cell < cells.size && view.isShown(cell);
     }
 
     public void release() {
-        for (Section section : sections) {
-            if (section.list >= 0) GL11.glDeleteLists(section.list, 1);
-        }
+        changes = changes() + 1;
+        for (int i = 0; i < sections.size(); i++) sections.get(i)
+            .use(null);
         sections.clear();
+        queue = sections;
         key = null;
-        view.source = null;
+        whole = null;
+        cells = view.cells = null;
         view.shown = null;
-        view.cells.clear();
+        view.box = null;
+        firstOfCube = null;
+        hidden = null;
     }
 
     /**
      * Uses the blocks at the given positions of the source world. Nothing is rebuilt while the key stays the same;
      * more than {@link #MAX_BLOCKS} blocks leave the mesh empty.
      *
-     * @return true when the mesh was rebuilt, so per-block filters must be applied again
+     * @return true when the mesh was rebuilt
      */
     public boolean prepare(Object key, World source, int[] xs, int[] ys, int[] zs) {
         if (key == this.key) return false;
         release();
         this.key = key;
-        if (xs.length > MAX_BLOCKS) return true;
-        this.xs = xs;
-        this.ys = ys;
-        this.zs = zs;
-        view.source = source;
-        view.cells.ensureCapacity(xs.length);
-        Long2ObjectOpenHashMap<Section> open = new Long2ObjectOpenHashMap<>();
-        for (int cell = 0; cell < xs.length; cell++) {
-            view.cells.put(FxVoxelOutline.pack(xs[cell], ys[cell], zs[cell]), cell);
-            long packed = FxVoxelOutline.pack(xs[cell] >> 4, ys[cell] >> 4, zs[cell] >> 4);
-            Section section = open.get(packed);
-            if (section == null || section.cells.size() >= PART_BLOCKS) {
-                section = new Section(xs[cell] & ~15, ys[cell] & ~15, zs[cell] & ~15);
-                open.put(packed, section);
-                sections.add(section);
+        if (xs.length <= MAX_BLOCKS) divide(new FxBlockCells(source, xs, ys, zs));
+        return true;
+    }
+
+    /**
+     * Uses these blocks and takes over the faces of a mesh that differs in some blocks only. Until the changed
+     * sections are compiled they look as they did in the other mesh.
+     *
+     * @param like a mesh to take from, which stays usable, or null
+     */
+    public void prepare(FxBlockCells blocks, FxBlockMesh like) {
+        FxBlockCells before = like == null ? null : like.cells;
+        release();
+        key = blocks;
+        if (blocks.size > MAX_BLOCKS) return;
+        divide(blocks);
+        if (before == null || like.whole != null) return;
+        boolean[] touched = blocks.changedSince(before);
+        for (Cube cube : blocks.all()) {
+            Cube same = before.cube(cube.x >> 4, cube.y >> 4, cube.z >> 4);
+            Section from = same == null ? null : like.firstOfCube[same.index];
+            for (Section to = firstOfCube[cube.index]; to != null && from != null; to = to.next, from = from.next) {
+                to.use(from.drawn == null ? null : from.drawn.share());
+                to.dirty = from.dirty || touched[cube.index];
             }
-            section.cells.add(cell);
+        }
+        loose = true;
+    }
+
+    private void divide(FxBlockCells blocks) {
+        cells = view.cells = blocks;
+        firstOfCube = new Section[blocks.cubes()];
+        Section[] last = new Section[blocks.cubes()];
+        for (Part part : blocks.parts) {
+            Section section = new Section(part);
+            int cube = part.cube().index;
+            if (last[cube] == null) firstOfCube[cube] = section;
+            else last[cube].next = section;
+            last[cube] = section;
+            sections.add(section);
+        }
+    }
+
+    /**
+     * Shows a part of another mesh, which must stay prepared for as long as this one is drawn. Everything is shown
+     * at first.
+     *
+     * @return true when the mesh was rebuilt, so the mask or the box must be given again
+     */
+    public boolean slice(FxBlockMesh other) {
+        if (whole == other && cells == other.cells) return false;
+        release();
+        whole = other;
+        if (other.cells == null) return true;
+        cells = view.cells = other.cells;
+        hidden = new int[cells.cubes()];
+        for (int i = 0; i < other.sections.size(); i++) sections.add(new Section(other.sections.get(i)));
+        return true;
+    }
+
+    /**
+     * Shows only blocks whose entry is true, or all blocks for null. Only for a {@link #slice}; only sections that
+     * look different then are compiled again.
+     */
+    public void show(boolean[] shown) {
+        if (cells == null || shown == null && view.shown == null) return;
+        changes++;
+        boolean[] before = view.shown, touched = new boolean[cells.cubes()];
+        for (int cell = 0; cell < cells.size; cell++) {
+            boolean now = shown == null || shown[cell];
+            if (now == (before == null || before[cell])) continue;
+            int x = cells.x(cell), y = cells.y(cell), z = cells.z(cell);
+            cells.touch(x, y, z, touched);
+            hidden[cells.cube(x >> 4, y >> 4, z >> 4).index] += now ? -1 : 1;
+        }
+        if (shown == null) view.shown = null;
+        else if (before == null) view.shown = shown.clone();
+        else System.arraycopy(shown, 0, before, 0, before.length);
+        for (int i = 0; i < sections.size(); i++) {
+            Section section = sections.get(i);
+            if (touched[section.cube.index]) section.dirty = true;
+        }
+    }
+
+    /**
+     * Shows only the blocks in a box, given by its lowest and its highest corner, or all blocks for null. For blocks
+     * that make up a box this costs much less than a mask.
+     */
+    public void showBox(int[] box) {
+        if (cells == null || Arrays.equals(box, view.box)) return;
+        changes++;
+        for (int i = 0; i < sections.size(); i++) {
+            Section section = sections.get(i);
+            if (!isSameCut(section, view.box, box)) section.dirty = true;
+        }
+        view.box = box == null ? null : box.clone();
+    }
+
+    // Whether both boxes leave the same part of a section and of the blocks right around it.
+    private static boolean isSameCut(Section section, int[] first, int[] second) {
+        int[] from = { section.x - 1, section.y - 1, section.z - 1 };
+        boolean same = true, firstEmpty = false, secondEmpty = false;
+        for (int axis = 0; axis < 3; axis++) {
+            int low = from[axis], high = low + 17;
+            int firstLow = first == null ? low : Math.max(low, first[axis]),
+                firstHigh = first == null ? high : Math.min(high, first[axis + 3]),
+                secondLow = second == null ? low : Math.max(low, second[axis]),
+                secondHigh = second == null ? high : Math.min(high, second[axis + 3]);
+            same &= firstLow == secondLow && firstHigh == secondHigh;
+            firstEmpty |= firstLow > firstHigh;
+            secondEmpty |= secondLow > secondHigh;
+        }
+        return same || firstEmpty && secondEmpty;
+    }
+
+    private boolean isOutside(Section section) {
+        int[] box = view.box;
+        return box != null && (section.x > box[3] || section.x + 15 < box[0]
+            || section.y > box[4]
+            || section.y + 15 < box[1]
+            || section.z > box[5]
+            || section.z + 15 < box[2]);
+    }
+
+    private boolean isUncut(Section section) {
+        if (!isSameCut(section, null, view.box)) return false;
+        if (view.shown == null) return true;
+        Cube cube = section.cube;
+        for (int x = -1; x <= 1; x++) {
+            for (int y = -1; y <= 1; y++) {
+                for (int z = -1; z <= 1; z++) {
+                    Cube near = cells.cube((cube.x >> 4) + x, (cube.y >> 4) + y, (cube.z >> 4) + z);
+                    if (near != null && hidden[near.index] > 0) return false;
+                }
+            }
         }
         return true;
     }
 
     /**
-     * Shows only blocks whose entry is true, or all blocks for null. Only sections whose shown blocks changed are
-     * compiled again.
+     * Compiles the sections that can be seen first until the mesh is rebuilt: the foremost one everywhere on the
+     * screen, then the ones right behind them, and so on.
+     *
+     * @param modelview of a camera that looks along parallel lines
      */
-    public void show(boolean[] shown) {
-        if (shown == null && view.shown == null) return;
-        view.shown = shown;
-        for (Section section : sections) {
-            // Never 0, which stands for a section that was compiled before any mask.
-            long signature = 1;
-            for (int i = 0; i < section.cells.size(); i++) {
-                int cell = section.cells.getInt(i);
-                if (shown == null || shown[cell]) signature = signature * 31 + cell + 1;
-            }
-            if (signature != section.signature) {
-                section.signature = signature;
-                section.dirty = true;
-            }
+    public void compileFromFront(FloatBuffer modelview) {
+        if (cells == null) return;
+        queue = new ArrayList<>(sections);
+        queue.sort(Comparator.comparingDouble(section -> -along(modelview, 2, section)));
+        int[] rank = new int[cells.cubes()];
+        Arrays.fill(rank, -1);
+        Long2IntOpenHashMap inFront = new Long2IntOpenHashMap();
+        for (Section section : queue) {
+            int cube = section.cube.index;
+            if (rank[cube] >= 0) continue;
+            long across = Math.round(along(modelview, 0, section) / 16),
+                up = Math.round(along(modelview, 1, section) / 16);
+            rank[cube] = inFront.addTo(across << 32 | up & 0xFFFFFFFFL, 1);
         }
+        queue.sort(Comparator.comparingInt(section -> rank[section.cube.index]));
     }
 
-    /**
-     * Compiles every section again, for a mask that also bares blocks of sections which show the same as before.
-     */
-    public void refresh() {
-        for (Section section : sections) section.dirty = true;
+    private static double along(FloatBuffer modelview, int axis, Section section) {
+        return modelview.get(axis) * section.x + modelview.get(axis + 4) * section.y
+            + modelview.get(axis + 8) * section.z;
     }
 
     /**
@@ -156,21 +331,40 @@ public class FxBlockMesh {
     }
 
     /**
-     * Compiles changed sections that are ready, in the order their first block was given, until the budget runs out.
+     * Compiles changed sections that are ready, in the order their first block was given unless
+     * {@link #compileFromFront} says otherwise, until the budget runs out.
      *
      * @return true when every section is compiled
      */
     public boolean compile(long budgetNanos, Predicate<Section> ready) {
+        if (settled == changes()) return true;
         long deadline = System.nanoTime() + budgetNanos;
         boolean complete = true;
-        for (Section section : sections) {
+        // Sections without a cut only take over the faces, and those outside have none, so neither waits for the
+        // budget.
+        for (int i = 0; whole != null && i < sections.size(); i++) {
+            Section section = sections.get(i);
             if (!section.dirty) continue;
-            if (System.nanoTime() > deadline || !ready.test(section)) {
+            boolean uncut = isUncut(section);
+            if (!uncut && !isOutside(section)) continue;
+            changes++;
+            section.dirty = false;
+            section.borrows = uncut;
+            section.use(null);
+        }
+        for (int i = 0; i < queue.size(); i++) {
+            Section section = queue.get(i);
+            boolean borrowed = !section.dirty && section.borrows && section.whole.dirty;
+            if (!section.dirty && !borrowed) continue;
+            if (System.nanoTime() > deadline) return false;
+            if (!ready.test(section)) {
                 complete = false;
                 continue;
             }
-            compile(section);
+            if (borrowed) whole.compile(section.whole);
+            else compile(section);
         }
+        if (complete) settled = changes();
         return complete;
     }
 
@@ -178,18 +372,53 @@ public class FxBlockMesh {
      * Draws the compiled sections. The caller binds the block texture and sets the GL state.
      */
     public void draw() {
-        for (Section section : sections) {
-            if (section.list >= 0) GL11.glCallList(section.list);
-        }
+        draw(section -> true);
     }
 
     /**
      * Draws the compiled sections that pass the test, such as a view-frustum check of each section's box.
      */
     public void draw(Predicate<Section> visible) {
-        for (Section section : sections) {
-            if (section.list >= 0 && visible.test(section)) GL11.glCallList(section.list);
+        draw(sections, visible);
+    }
+
+    /**
+     * Draws those of the given sections of this mesh that pass the test. Sections without visible faces are not
+     * tested.
+     */
+    public void draw(List<Section> sections, Predicate<Section> visible) {
+        join();
+        if (whole != null) whole.join();
+        shownFaces.clear();
+        for (int i = 0; i < sections.size(); i++) {
+            Section section = sections.get(i);
+            FxBlockFaces faces = section.shown();
+            if (faces != null && visible.test(section)) shownFaces.add(faces);
         }
+        FxBlockFaces.draw(shownFaces);
+    }
+
+    // Waits until nothing changes any more, as a joined section that is compiled again has to be joined again.
+    private void join() {
+        long now = System.nanoTime();
+        if (!loose || now - compiledAt < SETTLED_NANOS || !FxBlockFaces.canJoin()) return;
+        List<FxBlockFaces> found = new ArrayList<>();
+        int vertices = 0;
+        for (int i = 0; i < sections.size(); i++) {
+            FxBlockFaces faces = sections.get(i).drawn;
+            int more = faces == null ? 0 : faces.loose();
+            if (more == 0 || more > FxBlockFaces.JOINED_VERTICES) continue;
+            if (vertices + more > FxBlockFaces.JOINED_VERTICES) {
+                FxBlockFaces.join(found);
+                if (System.nanoTime() - now > JOIN_NANOS) return;
+                found.clear();
+                vertices = 0;
+            }
+            found.add(faces);
+            vertices += more;
+        }
+        loose = false;
+        if (found.size() >= WORTH_JOINING) FxBlockFaces.join(found);
     }
 
     /**
@@ -215,7 +444,7 @@ public class FxBlockMesh {
 
     /**
      * Adds the mesh over itself as light, right after it was drawn with {@link #solidState}; strength 0..1. The
-     * lists carry their own vertex colours, so the brightness goes through the constant blend colour.
+     * faces carry their own vertex colours, so the brightness goes through the constant blend colour.
      */
     public void drawFlash(float strength, Predicate<Section> visible) {
         GL11.glEnable(GL11.GL_BLEND);
@@ -253,12 +482,16 @@ public class FxBlockMesh {
 
     /**
      * Appends static models for visible cells selected by {@link #hasModel} to the current display list.
-     * The list is reused across sections. Restore the block atlas after drawing with another texture.
+     * The given list is reused across sections. Restore the block atlas after drawing with another texture.
      */
     protected void renderModels(IntArrayList cells) {}
 
     // Nothing of such a block can be seen, and its renderer would find that out much more slowly.
-    private boolean isEnclosed(int x, int y, int z) {
+    private boolean isEnclosed(int cell) {
+        // A cut can only open blocks, and only blocks next to it.
+        if (!cells.isEnclosed(cell)) return false;
+        if (view.shown == null && view.box == null) return true;
+        int x = cells.x(cell), y = cells.y(cell), z = cells.z(cell);
         return isFull(x - 1, y, z) && isFull(x + 1, y, z)
             && isFull(x, y - 1, z)
             && isFull(x, y + 1, z)
@@ -272,58 +505,69 @@ public class FxBlockMesh {
     }
 
     private void compile(Section section) {
-        section.dirty = false;
-        if (section.list < 0) section.list = GL11.glGenLists(1);
+        changes++;
+        section.dirty = section.borrows = false;
+        drawnCells.clear();
+        blendedCells.clear();
+        modelCells.clear();
+        for (int i = 0; i < section.cells.size(); i++) {
+            int cell = section.cells.getInt(i);
+            if (!view.isShown(cell) || isEnclosed(cell)) continue;
+            Block block = cells.block(cell);
+            if (hasModel(block)) {
+                modelCells.add(cell);
+                continue;
+            }
+            drawnCells.add(cell);
+            if (block.canRenderInPass(1)) blendedCells.add(cell);
+        }
+        if (drawnCells.isEmpty() && modelCells.isEmpty()) {
+            section.use(null);
+            return;
+        }
         Minecraft mc = Minecraft.getMinecraft();
         int ambientOcclusion = mc.gameSettings.ambientOcclusion;
         mc.gameSettings.ambientOcclusion = 0;
         RenderBlocks renderer = new RenderBlocks(view);
         EntityPlayer player = mc.thePlayer;
         World playerWorld = player == null ? null : player.worldObj;
-        GL11.glNewList(section.list, GL11.GL_COMPILE);
-        // Angelica swaps in its own tessellator while a display list is open, so it is fetched only now.
-        Tessellator tessellator = Tessellator.instance;
-        tessellator.setTranslation(0, 0, 0);
-        tessellator.startDrawingQuads();
-        modelCells.clear();
-        drawnCells.clear();
-        for (int i = 0; i < section.cells.size(); i++) {
-            int cell = section.cells.getInt(i);
-            if (view.cellAt(xs[cell], ys[cell], zs[cell]) >= 0 && !isEnclosed(xs[cell], ys[cell], zs[cell]))
-                drawnCells.add(cell);
-        }
+        int worldPass = ForgeHooksClient.worldRenderPass;
         try {
             // Some renderers (GT multiblock fronts) look tile entities up in the player's world at the drawn position.
-            if (player != null) player.worldObj = view.source;
-            for (int pass = 0; pass < 2; pass++) {
-                ForgeHooksClient.setRenderPass(pass);
-                for (int i = 0; i < drawnCells.size(); i++) {
-                    int cell = drawnCells.getInt(i);
-                    Block block = view.getBlock(xs[cell], ys[cell], zs[cell]);
-                    if (hasModel(block)) {
-                        if (pass == 0) modelCells.add(cell);
-                        continue;
-                    }
-                    if (!block.canRenderInPass(pass)) continue;
-                    try {
-                        renderer.renderBlockByRenderType(block, xs[cell], ys[cell], zs[cell]);
-                    } catch (RuntimeException e) {
-                        GTNLLib.LOG.debug("Could not draw {} in a block mesh", block, e);
-                        if (pass == 0) drawPlain(renderer, block, xs[cell], ys[cell], zs[cell]);
-                    }
-                }
-            }
+            if (player != null) player.worldObj = cells.source;
+            section.use(
+                FxBlockFaces.compile(
+                    section.x,
+                    section.y,
+                    section.z,
+                    () -> renderPass(renderer, drawnCells, 0),
+                    () -> renderPass(renderer, blendedCells, 1),
+                    modelCells.isEmpty() ? null : () -> renderModels(modelCells)));
+            loose = true;
+            compiledAt = System.nanoTime();
         } finally {
             ForgeHooksClient.setRenderPass(-1);
+            ForgeHooksClient.worldRenderPass = worldPass;
+            mc.gameSettings.ambientOcclusion = ambientOcclusion;
+            if (player != null) player.worldObj = playerWorld;
+        }
+    }
+
+    private void renderPass(RenderBlocks renderer, IntArrayList drawn, int pass) {
+        ForgeHooksClient.setRenderPass(pass);
+        // GT leaves out every texture that does not belong to the world's pass, and with it all of its glass.
+        ForgeHooksClient.worldRenderPass = pass;
+        for (int i = 0; i < drawn.size(); i++) {
+            int cell = drawn.getInt(i), x = cells.x(cell), y = cells.y(cell), z = cells.z(cell);
+            Block block = cells.block(cell);
+            // Some blocks remember the pass they are asked about for their renderer.
+            if (!block.canRenderInPass(pass)) continue;
             try {
-                tessellator.draw();
-                if (!modelCells.isEmpty()) renderModels(modelCells);
+                renderer.renderBlockByRenderType(block, x, y, z);
             } catch (RuntimeException e) {
-                GTNLLib.LOG.debug("Could not finish a block mesh section", e);
-            } finally {
-                GL11.glEndList();
-                mc.gameSettings.ambientOcclusion = ambientOcclusion;
-                if (player != null) player.worldObj = playerWorld;
+                GTNLLib.LOG.debug("Could not draw {} in a block mesh", block, e);
+                FxBlockFaces.dropHalfFace();
+                if (pass == 0 || !block.canRenderInPass(0)) drawPlain(renderer, block, x, y, z);
             }
         }
     }

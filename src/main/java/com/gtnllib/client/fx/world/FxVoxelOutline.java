@@ -1,7 +1,5 @@
 package com.gtnllib.client.fx.world;
 
-import java.util.BitSet;
-
 import net.minecraft.client.renderer.Tessellator;
 
 import org.lwjgl.opengl.GL11;
@@ -23,7 +21,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 public class FxVoxelOutline {
 
     private static final double LIFT = 0.003;
-    private static final int ALL = (1 << 9) - 1;
+    private static final int ALL = (1 << 9) - 1, ALL_NEAR = (1 << 27) - 1;
 
     private FxVoxelOutline() {}
 
@@ -74,8 +72,10 @@ public class FxVoxelOutline {
         while (iterator.hasNext()) {
             long packed = iterator.nextLong();
             int x = unpackX(packed), y = unpackY(packed), z = unpackZ(packed);
+            int near = grid.near(x, y, z);
+            if (near == ALL_NEAR) continue;
             for (int axis = 0; axis < 3; axis++) {
-                int around = grid.around(x, y, z, axis);
+                int around = around(near, axis);
                 if (around == ALL) continue;
                 for (int i = 0; i < 4; i++) {
                     int first = i & 1, second = i >> 1, cells = 0;
@@ -101,7 +101,7 @@ public class FxVoxelOutline {
         private static final long MOST = 1L << 26;
 
         private final LongSet blocks;
-        private final BitSet bits;
+        private final long[] bits;
         private int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, sizeX, sizeY;
 
         private Grid(LongSet blocks) {
@@ -121,12 +121,13 @@ public class FxVoxelOutline {
             sizeX = maxX - minX + 1;
             sizeY = maxY - minY + 1;
             double volume = (double) sizeX * sizeY * (maxZ - minZ + 1);
-            bits = !blocks.isEmpty() && volume <= MOST ? new BitSet((int) volume) : null;
+            bits = !blocks.isEmpty() && volume <= MOST ? new long[((int) volume >> 6) + 1] : null;
             if (bits == null) return;
             iterator = blocks.iterator();
             while (iterator.hasNext()) {
                 long packed = iterator.nextLong();
-                bits.set(index(unpackX(packed), unpackY(packed), unpackZ(packed)));
+                int index = index(unpackX(packed), unpackY(packed), unpackZ(packed));
+                bits[index >> 6] |= 1L << index;
             }
         }
 
@@ -134,16 +135,33 @@ public class FxVoxelOutline {
             return ((z - minZ) * sizeY + y - minY) * sizeX + x - minX;
         }
 
-        /** The 3 by 3 blocks around one, seen along the axis. */
-        private int around(int x, int y, int z, int axis) {
-            int around = 0;
-            for (int cell = 0; cell < 9; cell++) {
-                int first = cell % 3 - 1, second = cell / 3 - 1, nx = x + offset(axis, 0, first, second),
-                    ny = y + offset(axis, 1, first, second), nz = z + offset(axis, 2, first, second);
-                if (bits == null ? blocks.contains(pack(nx, ny, nz)) : bits.get(index(nx, ny, nz))) around |= 1 << cell;
+        /** The 3 by 3 by 3 blocks around one as bits, x first and z last. */
+        private int near(int x, int y, int z) {
+            int near = 0;
+            for (int row = 0; row < 9; row++) {
+                int ny = y + row % 3 - 1, nz = z + row / 3 - 1;
+                if (bits == null) {
+                    for (int i = 0; i < 3; i++) if (blocks.contains(pack(x + i - 1, ny, nz))) near |= 1 << 3 * row + i;
+                    continue;
+                }
+                int index = index(x - 1, ny, nz), shift = index & 63;
+                long three = bits[index >> 6] >>> shift;
+                if (shift > 61) three |= bits[(index >> 6) + 1] << 64 - shift;
+                near |= (int) (three & 7) << 3 * row;
             }
-            return around;
+            return near;
         }
+    }
+
+    /** The 3 by 3 blocks around one, seen along the axis. */
+    private static int around(int near, int axis) {
+        if (axis == 2) return near >> 9 & ALL;
+        int around = 0;
+        for (int cell = 0; cell < 9; cell++) {
+            int first = cell % 3, second = cell / 3;
+            around |= (near >> (axis == 0 ? 1 + 3 * first + 9 * second : second + 3 + 9 * first) & 1) << cell;
+        }
+        return around;
     }
 
     /**

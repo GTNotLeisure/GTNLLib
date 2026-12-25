@@ -107,7 +107,7 @@ public class FxGlow implements AutoCloseable {
         }
     }
 
-    private static void fullScreenQuad() {
+    static void fullScreenQuad() {
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glPushMatrix();
         GL11.glLoadIdentity();
