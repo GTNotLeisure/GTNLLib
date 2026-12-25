@@ -3,6 +3,7 @@ package com.gtnllib.client.fx.world;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
@@ -98,6 +99,8 @@ public class FxBlockMesh {
     private FxBlockCells cells;
     private Section[] firstOfCube;
     private int[] hidden;
+    private boolean sliceChanged;
+    private final BitSet excluded = new BitSet();
     private int changes, settled = -1;
     private long compiledAt;
     private boolean loose;
@@ -142,6 +145,9 @@ public class FxBlockMesh {
         view.box = null;
         firstOfCube = null;
         hidden = null;
+        sliceChanged = false;
+        excluded.clear();
+        shownFaces.clear();
     }
 
     /**
@@ -210,6 +216,7 @@ public class FxBlockMesh {
         if (other.cells == null) return true;
         cells = view.cells = other.cells;
         hidden = new int[cells.cubes()];
+        sliceChanged = true;
         for (int i = 0; i < other.sections.size(); i++) sections.add(new Section(other.sections.get(i)));
         return true;
     }
@@ -220,18 +227,36 @@ public class FxBlockMesh {
      */
     public void show(boolean[] shown) {
         if (cells == null || shown == null && view.shown == null) return;
-        changes++;
-        boolean[] before = view.shown, touched = new boolean[cells.cubes()];
-        for (int cell = 0; cell < cells.size; cell++) {
-            boolean now = shown == null || shown[cell];
-            if (now == (before == null || before[cell])) continue;
-            int x = cells.x(cell), y = cells.y(cell), z = cells.z(cell);
-            cells.touch(x, y, z, touched);
-            hidden[cells.cube(x >> 4, y >> 4, z >> 4).index] += now ? -1 : 1;
+        BitSet mask = new BitSet();
+        if (shown != null) {
+            for (int cell = 0; cell < cells.size; cell++) if (!shown[cell]) mask.set(cell);
         }
-        if (shown == null) view.shown = null;
-        else if (before == null) view.shown = shown.clone();
-        else System.arraycopy(shown, 0, before, 0, before.length);
+        hide(mask);
+    }
+
+    /**
+     * Hides the indicated cells of a slice, restoring any previously hidden cells outside the mask.
+     * The caller may reuse the mask after this call.
+     */
+    public void hide(BitSet mask) {
+        if (cells == null || excluded.equals(mask)) return;
+        changes++;
+        sliceChanged = true;
+        boolean[] touched = new boolean[cells.cubes()];
+        if (view.shown == null) {
+            view.shown = new boolean[cells.size];
+            Arrays.fill(view.shown, true);
+        }
+        excluded.xor(mask);
+        for (int cell = excluded.nextSetBit(0); cell >= 0; cell = excluded.nextSetBit(cell + 1)) {
+            boolean now = !mask.get(cell);
+            view.shown[cell] = now;
+            int x = cells.x(cell), y = cells.y(cell), z = cells.z(cell);
+            cells.touch(x, y, z, touched, hidden, now ? -1 : 1);
+        }
+        excluded.clear();
+        excluded.or(mask);
+        if (mask.isEmpty()) view.shown = null;
         for (int i = 0; i < sections.size(); i++) {
             Section section = sections.get(i);
             if (touched[section.cube.index]) section.dirty = true;
@@ -245,6 +270,7 @@ public class FxBlockMesh {
     public void showBox(int[] box) {
         if (cells == null || Arrays.equals(box, view.box)) return;
         changes++;
+        sliceChanged = true;
         for (int i = 0; i < sections.size(); i++) {
             Section section = sections.get(i);
             if (!isSameCut(section, view.box, box)) section.dirty = true;
@@ -254,10 +280,9 @@ public class FxBlockMesh {
 
     // Whether both boxes leave the same part of a section and of the blocks right around it.
     private static boolean isSameCut(Section section, int[] first, int[] second) {
-        int[] from = { section.x - 1, section.y - 1, section.z - 1 };
         boolean same = true, firstEmpty = false, secondEmpty = false;
         for (int axis = 0; axis < 3; axis++) {
-            int low = from[axis], high = low + 17;
+            int low = (axis == 0 ? section.x : axis == 1 ? section.y : section.z) - 1, high = low + 17;
             int firstLow = first == null ? low : Math.max(low, first[axis]),
                 firstHigh = first == null ? high : Math.min(high, first[axis + 3]),
                 secondLow = second == null ? low : Math.max(low, second[axis]),
@@ -279,18 +304,7 @@ public class FxBlockMesh {
     }
 
     private boolean isUncut(Section section) {
-        if (!isSameCut(section, null, view.box)) return false;
-        if (view.shown == null) return true;
-        Cube cube = section.cube;
-        for (int x = -1; x <= 1; x++) {
-            for (int y = -1; y <= 1; y++) {
-                for (int z = -1; z <= 1; z++) {
-                    Cube near = cells.cube((cube.x >> 4) + x, (cube.y >> 4) + y, (cube.z >> 4) + z);
-                    if (near != null && hidden[near.index] > 0) return false;
-                }
-            }
-        }
-        return true;
+        return hidden[section.cube.index] == 0 && (view.box == null || isSameCut(section, null, view.box));
     }
 
     /**
@@ -342,7 +356,7 @@ public class FxBlockMesh {
         boolean complete = true;
         // Sections without a cut only take over the faces, and those outside have none, so neither waits for the
         // budget.
-        for (int i = 0; whole != null && i < sections.size(); i++) {
+        for (int i = 0; sliceChanged && whole != null && i < sections.size(); i++) {
             Section section = sections.get(i);
             if (!section.dirty) continue;
             boolean uncut = isUncut(section);
@@ -352,6 +366,7 @@ public class FxBlockMesh {
             section.borrows = uncut;
             section.use(null);
         }
+        sliceChanged = false;
         for (int i = 0; i < queue.size(); i++) {
             Section section = queue.get(i);
             boolean borrowed = !section.dirty && section.borrows && section.whole.dirty;

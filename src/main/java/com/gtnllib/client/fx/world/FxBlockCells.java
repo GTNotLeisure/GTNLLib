@@ -220,11 +220,21 @@ public class FxBlockCells {
     // Faces and connected textures depend on the blocks around, so a block at the edge of a cube touches its
     // neighbours.
     public void touch(int x, int y, int z, boolean[] touched) {
+        touch(x, y, z, touched, null, 0);
+    }
+
+    /**
+     * Marks cubes whose faces depend on this cell and optionally adjusts their count of hidden neighbours.
+     * A corner cell affects up to eight cubes, an interior cell only its own.
+     */
+    public void touch(int x, int y, int z, boolean[] touched, int[] counts, int delta) {
         for (int cx = x - 1 >> 4; cx <= x + 1 >> 4; cx++) {
             for (int cy = y - 1 >> 4; cy <= y + 1 >> 4; cy++) {
                 for (int cz = z - 1 >> 4; cz <= z + 1 >> 4; cz++) {
                     Cube cube = cube(cx, cy, cz);
-                    if (cube != null) touched[cube.index] = true;
+                    if (cube == null) continue;
+                    touched[cube.index] = true;
+                    if (counts != null) counts[cube.index] += delta;
                 }
             }
         }

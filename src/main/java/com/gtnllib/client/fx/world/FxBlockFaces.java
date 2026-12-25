@@ -55,7 +55,13 @@ public class FxBlockFaces {
     private static class Shared {
 
         private final IVertexArrayObject vao = VAOManager.createMutableVAO(FORMAT, GL11.GL_QUADS);
+        // A joined buffer stays interleaved by side even after all but one section have been released.
+        private final boolean joined;
         private int users;
+
+        private Shared(boolean joined) {
+            this.joined = joined;
+        }
 
         private int id() {
             return vao.getVBO()
@@ -145,7 +151,7 @@ public class FxBlockFaces {
                     next[sides[i]] += 4;
                 }
                 for (int side = 0; side < SIDES; side++) next[side] -= faces.count[side];
-                Shared shared = new Shared();
+                Shared shared = new Shared(false);
                 shared.vao.getVBO()
                     .allocate(sorted, quads * 4);
                 faces.use(shared);
@@ -274,7 +280,7 @@ public class FxBlockFaces {
 
     /** Vertices that still have a buffer of their own, which {@link #join} can put together with others. */
     public int loose() {
-        return shared != null && shared.users == 1 ? first[BLENDED] + count[BLENDED] : 0;
+        return shared != null && !shared.joined ? first[BLENDED] + count[BLENDED] : 0;
     }
 
     public static boolean canJoin() {
@@ -289,7 +295,7 @@ public class FxBlockFaces {
         int vertices = 0;
         for (int i = 0; i < sections.size(); i++) vertices += sections.get(i)
             .loose();
-        Shared joined = new Shared();
+        Shared joined = new Shared(true);
         joined.vao.getVBO()
             .bind();
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) vertices * VERTEX, GL15.GL_STATIC_DRAW);
@@ -327,13 +333,14 @@ public class FxBlockFaces {
      */
     public static void draw(List<FxBlockFaces> sections) {
         if (sections.isEmpty()) return;
-        readView();
-        boolean blended = false, listed = false;
+        boolean blended = false, listed = false, joined = false;
         for (int i = 0; i < sections.size(); i++) {
             FxBlockFaces faces = sections.get(i);
             blended |= faces.count[BLENDED] > 0;
             listed |= faces.list != 0;
+            joined |= faces.shared != null && faces.shared.joined;
         }
+        if (joined) readView();
         drawSides(sections, 0, OTHER);
         for (int i = 0; listed && i < sections.size(); i++) {
             int list = sections.get(i).list;
@@ -349,7 +356,7 @@ public class FxBlockFaces {
             while (to < sections.size() && sections.get(to).shared == shared) to++;
             if (shared == null) continue;
             shared.vao.bind();
-            if (shared.users == 1) {
+            if (!shared.joined) {
                 // More calls would cost more than the faces they leave out.
                 FxBlockFaces faces = sections.get(from);
                 int start = faces.first[firstSide], end = faces.first[lastSide] + faces.count[lastSide];
