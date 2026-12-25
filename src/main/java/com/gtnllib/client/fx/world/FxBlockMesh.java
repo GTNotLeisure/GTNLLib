@@ -58,7 +58,7 @@ public class FxBlockMesh {
         private final Section whole;
         private Section next;
         private FxBlockFaces drawn;
-        private boolean dirty = true, borrows;
+        private boolean dirty = true, borrows, blended;
 
         private Section(Part part) {
             cube = part.cube();
@@ -76,6 +76,10 @@ public class FxBlockMesh {
             y = whole.y;
             z = whole.z;
             cells = whole.cells;
+        }
+
+        public boolean hasTranslucentBlocks() {
+            return borrows ? whole.blended : blended;
         }
 
         private FxBlockFaces shown() {
@@ -101,7 +105,7 @@ public class FxBlockMesh {
     private int[] hidden;
     private boolean sliceChanged;
     private final BitSet excluded = new BitSet();
-    private int changes, settled = -1;
+    private int changes, settled = -1, compileCursor;
     private long compiledAt;
     private boolean loose;
 
@@ -138,6 +142,7 @@ public class FxBlockMesh {
             .use(null);
         sections.clear();
         queue = sections;
+        compileCursor = 0;
         key = null;
         whole = null;
         cells = view.cells = null;
@@ -183,6 +188,7 @@ public class FxBlockMesh {
             Section from = same == null ? null : like.firstOfCube[same.index];
             for (Section to = firstOfCube[cube.index]; to != null && from != null; to = to.next, from = from.next) {
                 to.use(from.drawn == null ? null : from.drawn.share());
+                to.blended = from.blended;
                 to.dirty = from.dirty || touched[cube.index];
             }
         }
@@ -315,6 +321,7 @@ public class FxBlockMesh {
      */
     public void compileFromFront(FloatBuffer modelview) {
         if (cells == null) return;
+        compileCursor = 0;
         queue = new ArrayList<>(sections);
         queue.sort(Comparator.comparingDouble(section -> -along(modelview, 2, section)));
         int[] rank = new int[cells.cubes()];
@@ -353,7 +360,7 @@ public class FxBlockMesh {
     public boolean compile(long budgetNanos, Predicate<Section> ready) {
         if (settled == changes()) return true;
         long deadline = System.nanoTime() + budgetNanos;
-        boolean complete = true;
+        if (sliceChanged) compileCursor = 0;
         // Sections without a cut only take over the faces, and those outside have none, so neither waits for the
         // budget.
         for (int i = 0; sliceChanged && whole != null && i < sections.size(); i++) {
@@ -367,20 +374,44 @@ public class FxBlockMesh {
             section.use(null);
         }
         sliceChanged = false;
-        for (int i = 0; i < queue.size(); i++) {
+        // A camera move can make an earlier section visible. Resume at the first deferred one.
+        int next = queue.size();
+        for (int i = compileCursor; i < queue.size(); i++) {
             Section section = queue.get(i);
             boolean borrowed = !section.dirty && section.borrows && section.whole.dirty;
             if (!section.dirty && !borrowed) continue;
-            if (System.nanoTime() > deadline) return false;
+            if (System.nanoTime() > deadline) {
+                next = Math.min(next, i);
+                break;
+            }
             if (!ready.test(section)) {
-                complete = false;
+                next = Math.min(next, i);
                 continue;
             }
             if (borrowed) whole.compile(section.whole);
             else compile(section);
         }
-        if (complete) settled = changes();
-        return complete;
+        compileCursor = next;
+        if (next != queue.size()) return false;
+        settled = changes();
+        return true;
+    }
+
+    /**
+     * Collects currently drawable sections for reuse across several passes. The list is cleared first.
+     *
+     * @return whether any collected section contains translucent blocks
+     */
+    public boolean collectVisible(List<Section> target, Predicate<Section> visible) {
+        target.clear();
+        boolean blended = false;
+        for (int i = 0; i < sections.size(); i++) {
+            Section section = sections.get(i);
+            if (section.shown() == null || !visible.test(section)) continue;
+            target.add(section);
+            blended |= section.hasTranslucentBlocks();
+        }
+        return blended;
     }
 
     /**
@@ -536,6 +567,7 @@ public class FxBlockMesh {
             drawnCells.add(cell);
             if (block.canRenderInPass(1)) blendedCells.add(cell);
         }
+        section.blended = !blendedCells.isEmpty() || !modelCells.isEmpty();
         if (drawnCells.isEmpty() && modelCells.isEmpty()) {
             section.use(null);
             return;

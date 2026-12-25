@@ -327,7 +327,9 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private final BooleanList nested = new BooleanArrayList();
     private final List<Object> identities = new ArrayList<>();
     private final Object2IntOpenHashMap<String> counts = new Object2IntOpenHashMap<>();
-    private Object expanded;
+    private Object expanded, flattenedExpansion;
+    private List<Row> flattenedSource;
+    private boolean reuseRows;
     private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH, lastClickIndex = -1;
     private long lastClickAt;
     private boolean revealSelected, numberWheel, scrollLabels;
@@ -353,6 +355,15 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
                 .top(0)
                 .heightRel(1f)
                 .width(SCROLLBAR));
+    }
+
+    /**
+     * Reuses the flattened rows until the supplier returns a different list or a dropdown changes.
+     * Only use this with suppliers that replace the list whenever any row or option changes.
+     */
+    public IconRowList reuseRows() {
+        reuseRows = true;
+        return this;
     }
 
     /** Scroll overflowing row labels between their ends while keeping icons and details fixed. */
@@ -465,12 +476,33 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         super.onUpdate();
         // MUI2 updates hidden widgets too; a hidden list has nothing to rebuild.
         if (!isValid() || !areAncestorsEnabled()) return;
+        List<Row> current = source.get();
+        if (!reuseRows || current != flattenedSource || !Objects.equals(expanded, flattenedExpansion)) {
+            flatten(current);
+            if (reuseRows) {
+                flattenedSource = current;
+                flattenedExpansion = expanded;
+            }
+        }
+        if (revealSelected && getArea().height >= rowHeight) {
+            revealSelected = false;
+            for (int i = 0; i < rows.size(); i++) {
+                if (!rows.get(i).selected) continue;
+                scroll = i - visibleRows() / 2;
+                break;
+            }
+        }
+        scroll = Math.max(0, Math.min(scroll, maxScroll()));
+        placeEntries();
+    }
+
+    private void flatten(List<Row> current) {
         rows.clear();
         nested.clear();
         identities.clear();
         counts.clear();
         boolean expandedPresent = false;
-        for (Row row : source.get()) {
+        for (Row row : current) {
             int count = counts.addTo(row.text, 1);
             Object identity = row.key != null ? row.key
                 : row.options != null || row.number != null ? new Occurrence(row.text, count) : null;
@@ -496,16 +528,6 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             }
         }
         if (!expandedPresent) expanded = null;
-        if (revealSelected && getArea().height >= rowHeight) {
-            revealSelected = false;
-            for (int i = 0; i < rows.size(); i++) {
-                if (!rows.get(i).selected) continue;
-                scroll = i - visibleRows() / 2;
-                break;
-            }
-        }
-        scroll = Math.max(0, Math.min(scroll, maxScroll()));
-        placeEntries();
     }
 
     private void placeEntries() {
