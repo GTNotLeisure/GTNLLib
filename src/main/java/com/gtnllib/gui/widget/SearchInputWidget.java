@@ -41,7 +41,8 @@ public class SearchInputWidget extends TextFieldWidget {
 
     @Override
     public @NotNull Result onKeyPressed(char character, int keyCode) {
-        if (navigate != null && isFocused() && !getText().isEmpty()
+        if (navigate != null && isFocused()
+            && !getText().isEmpty()
             && (keyCode == Keyboard.KEY_DOWN || keyCode == Keyboard.KEY_UP)) {
             navigate.accept(keyCode == Keyboard.KEY_DOWN ? 1 : -1);
             return Result.SUCCESS;

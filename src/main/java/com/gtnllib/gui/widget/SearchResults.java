@@ -70,15 +70,16 @@ public class SearchResults<T> {
         pending = request;
         request.whenComplete((values, failure) -> {
             if (request.isCancelled()) return;
-            Minecraft.getMinecraft().func_152344_a(() -> {
-                if (pending != request) return;
-                pending = null;
-                if (!input.isValid()) return;
-                if (failure != null) GTNLLib.LOG.error("Failed to filter menu options", failure);
-                visible = failure == null ? values : List.of();
-                display.accept(visible);
-                if (submitted >= 0 && input.isFocused() && input.areAncestorsEnabled()) submit(submitted);
-            });
+            Minecraft.getMinecraft()
+                .func_152344_a(() -> {
+                    if (pending != request) return;
+                    pending = null;
+                    if (!input.isValid()) return;
+                    if (failure != null) GTNLLib.LOG.error("Failed to filter menu options", failure);
+                    visible = failure == null ? values : List.of();
+                    display.accept(visible);
+                    if (submitted >= 0 && input.isFocused() && input.areAncestorsEnabled()) submit(submitted);
+                });
         });
     }
 
@@ -93,8 +94,10 @@ public class SearchResults<T> {
     }
 
     public boolean select(T value) {
-        if (pending != null || !visible.contains(value) || !input.isValid() || !input.areAncestorsEnabled()) return false;
-        input.getContext().removeFocus();
+        if (pending != null || !visible.contains(value) || !input.isValid() || !input.areAncestorsEnabled())
+            return false;
+        input.getContext()
+            .removeFocus();
         choose.accept(value);
         return true;
     }

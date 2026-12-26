@@ -847,7 +847,8 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         } else if (row.click != null || row.doubleClick != null) {
             long now = Minecraft.getSystemTime();
             Object key = row.key == null ? row.text : row.key;
-            boolean dbl = row.doubleClick != null && index == lastClickIndex && Objects.equals(key, lastClickKey)
+            boolean dbl = row.doubleClick != null && index == lastClickIndex
+                && Objects.equals(key, lastClickKey)
                 && now - lastClickAt <= 350L;
             lastClickKey = key;
             lastClickIndex = dbl || row.doubleClick == null ? -1 : index;

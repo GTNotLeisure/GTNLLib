@@ -29,8 +29,14 @@ public class SearchableIconList<T> extends ParentWidget<SearchableIconList<T>> {
             .smoothScroll()
             .scrollLabels(true)
             .readyWhen(() -> !results.pending());
-        child(results.input().widthRel(1f).height(AE2Theme.TEXT_FIELD_HEIGHT));
-        child(list.widthRel(1f).top(HEADER).bottom(0));
+        child(
+            results.input()
+                .widthRel(1f)
+                .height(AE2Theme.TEXT_FIELD_HEIGHT));
+        child(
+            list.widthRel(1f)
+                .top(HEADER)
+                .bottom(0));
     }
 
     public void options(List<T> options) {
@@ -38,15 +44,19 @@ public class SearchableIconList<T> extends ParentWidget<SearchableIconList<T>> {
     }
 
     public void clearQuery() {
-        results.input().clearQuery();
+        results.input()
+            .clearQuery();
     }
 
     private void display(List<T> values) {
         List<Row> next = new ArrayList<>(values.size());
-        for (T value : values) next.add(row.apply(value, () -> results.select(value)).withKey(value));
+        for (T value : values) next.add(
+            row.apply(value, () -> results.select(value))
+                .withKey(value));
         if (next.isEmpty()) next.add(Row.header(empty));
         rows = next;
-        if (!results.query().equals(displayedQuery)) {
+        if (!results.query()
+            .equals(displayedQuery)) {
             displayedQuery = results.query();
             list.scrollToTop();
             if (displayedQuery.isEmpty()) list.revealSelected();

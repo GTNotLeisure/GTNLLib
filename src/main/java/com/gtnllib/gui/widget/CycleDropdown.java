@@ -120,7 +120,8 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         if (!menu.isValid() || !(menu.getPanel() instanceof MenuPanel panel) || panel == getPanel()) return;
         MUI2Fixes.menuPanelTheme(panel, AE2Look.of(this));
         if (opening && search != null) {
-            search.input().clearQuery();
+            search.input()
+                .clearQuery();
             // The opening click clears focus after the dropdown returns from onMousePressed.
             focusSearch = true;
         }
@@ -217,7 +218,8 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         if (isOpen() && (!isAvailable() || !areAncestorsEnabled())) closeMenu(false);
         if (focusSearch) {
             focusSearch = false;
-            if (isOpen() && search.input().isValid()) getContext().focus(search.input());
+            if (isOpen() && search.input()
+                .isValid()) getContext().focus(search.input());
         }
     }
 
@@ -350,10 +352,12 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
 
     private void addSearch(Menu<?> menu, ListWidget<?, ?> list) {
         List<T> displayed = new ObjectArrayList<>(choices);
-        TextWidget<?> empty = IKey.str(noResults).asWidget();
+        TextWidget<?> empty = IKey.str(noResults)
+            .asWidget();
         search = new SearchResults<>(searchHint, filter, values -> {
             for (int i = 0; i < displayed.size(); i++) {
-                ButtonWidget<?> row = (ButtonWidget<?>) list.getChildren().get(i);
+                ButtonWidget<?> row = (ButtonWidget<?>) list.getChildren()
+                    .get(i);
                 row.setEnabled(i < values.size());
                 if (i >= values.size()) continue;
                 T result = values.get(i);
@@ -363,7 +367,8 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
             }
             empty.setEnabled(values.isEmpty());
             if (menu.isValid()) {
-                list.getScrollData().scrollTo(list.getScrollArea(), 0);
+                list.getScrollData()
+                    .scrollTo(list.getScrollArea(), 0);
                 menu.scheduleResize();
             }
         }, value -> {
@@ -373,12 +378,19 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         search.options(choices);
         for (int i = 0; i < displayed.size(); i++) {
             int index = i;
-            ButtonWidget<?> row = (ButtonWidget<?>) list.getChildren().get(i);
+            ButtonWidget<?> row = (ButtonWidget<?>) list.getChildren()
+                .get(i);
             row.onMousePressed(button -> search.select(displayed.get(index)));
         }
         list.top(AE2Theme.TEXT_FIELD_HEIGHT + 2);
-        menu.child(search.input().widthRel(1f).height(AE2Theme.TEXT_FIELD_HEIGHT));
-        menu.child(empty.widthRel(1f).height(OPTION_HEIGHT).top(AE2Theme.TEXT_FIELD_HEIGHT + 2));
+        menu.child(
+            search.input()
+                .widthRel(1f)
+                .height(AE2Theme.TEXT_FIELD_HEIGHT));
+        menu.child(
+            empty.widthRel(1f)
+                .height(OPTION_HEIGHT)
+                .top(AE2Theme.TEXT_FIELD_HEIGHT + 2));
     }
 
     @Override
@@ -387,7 +399,8 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         if (menuWidth > getArea().width) menu.width(menuWidth)
             .right(0);
         MUI2Fixes.menuPadding(menu, AE2Look.of(this));
-        if (menu.getChildren().get(0) instanceof ListWidget<?, ?> list) {
+        if (menu.getChildren()
+            .get(0) instanceof ListWidget<?, ?>list) {
             MUI2Fixes.noScrollShadows(list);
             if (filter != null) addSearch(menu, list);
         }

@@ -442,7 +442,8 @@ public class FxBlockMesh {
         boolean blended = false;
         for (int i = 0; i < sections.size(); i++) {
             Section section = sections.get(i);
-            if (!section.source().drawable() || !visible.test(section)) continue;
+            if (!section.source()
+                .drawable() || !visible.test(section)) continue;
             target.add(section);
             blended |= section.hasTranslucentBlocks();
         }
@@ -767,7 +768,8 @@ public class FxBlockMesh {
                 } else {
                     int before = FxBlockFaces.capturedVertices();
                     boolean drawnBlock = renderer.renderBlockByRenderType(block, x, y, z);
-                    if (before < 0 ? drawnBlock : before != FxBlockFaces.capturedVertices()) tileCandidates.remove(cell);
+                    if (before < 0 ? drawnBlock : before != FxBlockFaces.capturedVertices())
+                        tileCandidates.remove(cell);
                 }
             } catch (RuntimeException e) {
                 GTNLLib.LOG.debug("Could not draw {} in a block mesh", block, e);

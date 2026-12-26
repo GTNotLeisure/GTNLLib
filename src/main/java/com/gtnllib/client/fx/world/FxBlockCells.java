@@ -172,8 +172,10 @@ public class FxBlockCells {
             int[] indices = cube(x >> 4, y >> 4, z >> 4).blocks;
             int local = inCube(x, y, z);
             return isFull(indices[local - 256]) && isFull(indices[local + 256])
-                && isFull(indices[local - 16]) && isFull(indices[local + 16])
-                && isFull(indices[local - 1]) && isFull(indices[local + 1]);
+                && isFull(indices[local - 16])
+                && isFull(indices[local + 16])
+                && isFull(indices[local - 1])
+                && isFull(indices[local + 1]);
         }
         return isFull(x - 1, y, z) && isFull(x + 1, y, z)
             && isFull(x, y - 1, z)
