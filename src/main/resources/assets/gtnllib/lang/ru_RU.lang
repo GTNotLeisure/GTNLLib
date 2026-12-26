@@ -13,6 +13,7 @@ gtnllib.gui.config.client.enable_text_effects.tooltip=Рендеринг ани�
 gtnllib.gui.config.client.enable_typewriter=Постепенное появление текста
 gtnllib.gui.config.client.enable_typewriter.tooltip=Показывать отмеченный текст посимвольно при его появлении. При отключении весь текст появляется сразу.
 gtnllib.gui.number_entry.invalid=Недопустимое число
+gtnllib.gui.number_entry.precision=Не более %s знаков после запятой
 gtnllib.gui.number_entry.whole=Допускаются только целые числа
 gtnllib.gui.number_entry.min=Минимум: %s
 gtnllib.gui.number_entry.max=Максимум: %s

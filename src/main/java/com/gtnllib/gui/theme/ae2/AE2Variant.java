@@ -64,7 +64,7 @@ public class AE2Variant {
         false,
         AE2Colors.builder()
             .text(0xFF413F54)
-            .muted(0xFF878FA5)
+            .muted(0xFF33384D)
             .secondary(0xFF4A5068)
             .buttonText(0xFFF2F2F2)
             .hoverText(0xFF517497)

@@ -11,6 +11,8 @@ public class ThemedButton<W extends ThemedButton<W>> extends ButtonWidget<W> imp
 
     private final Availability availability = new Availability();
     private BooleanSupplier selected = () -> false;
+    private PressRepeat repeat;
+    private Runnable repeatAction;
 
     @Override
     public Availability availability() {
@@ -34,11 +36,21 @@ public class ThemedButton<W extends ThemedButton<W>> extends ButtonWidget<W> imp
      * @param action run on a left click
      */
     public W action(Runnable action) {
+        repeatAction = action;
         return onMousePressed(button -> {
             if (button != 0) return false;
             action.run();
+            if (repeat != null) repeat.start(1);
             return true;
         });
+    }
+
+    /**
+     * Repeats the left-click {@link #action(Runnable)} while the mouse button stays held down on this button.
+     */
+    public W repeat() {
+        if (repeat == null) repeat = new PressRepeat();
+        return getThis();
     }
 
     protected boolean isSelected() {
@@ -53,5 +65,22 @@ public class ThemedButton<W extends ThemedButton<W>> extends ButtonWidget<W> imp
     @Override
     public @NotNull Result onMousePressed(int button) {
         return availability.press(() -> super.onMousePressed(button));
+    }
+
+    @Override
+    public boolean onMouseRelease(int mouseButton) {
+        if (repeat != null) repeat.stop();
+        return super.onMouseRelease(mouseButton);
+    }
+
+    @Override
+    public void onUpdate() {
+        super.onUpdate();
+        if (repeat == null) return;
+        if (!isAvailable() || !areAncestorsEnabled()) {
+            repeat.stop();
+            return;
+        }
+        if (repeat.due() && repeatAction != null && isHovering()) repeatAction.run();
     }
 }

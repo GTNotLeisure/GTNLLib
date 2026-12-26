@@ -13,6 +13,7 @@ gtnllib.gui.config.client.enable_text_effects.tooltip=启用动态文字特效�
 gtnllib.gui.config.client.enable_typewriter=打字机文字
 gtnllib.gui.config.client.enable_typewriter.tooltip=标了打字机的文字出现时逐字打出。关闭后直接整段显示
 gtnllib.gui.number_entry.invalid=不是有效的数字
+gtnllib.gui.number_entry.precision=最多保留 %s 位小数
 gtnllib.gui.number_entry.whole=只能输入整数
 gtnllib.gui.number_entry.min=最小为 %s
 gtnllib.gui.number_entry.max=最大为 %s

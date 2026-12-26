@@ -3,6 +3,7 @@ package com.gtnllib.gui.widget;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
@@ -11,17 +12,19 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.item.ItemStack;
 
 import org.jetbrains.annotations.NotNull;
-import org.lwjgl.opengl.GL11;
 
 import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.drawable.GuiDraw;
 import com.cleanroommc.modularui.drawable.ItemDrawable;
+import com.cleanroommc.modularui.drawable.Stencil;
 import com.cleanroommc.modularui.integration.recipeviewer.RecipeViewerIngredientProvider;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetThemeEntry;
 import com.cleanroommc.modularui.widget.ParentWidget;
+import com.cleanroommc.modularui.widget.Widget;
 import com.gtnllib.gui.theme.AE2Theme;
+import com.gtnllib.gui.theme.ae2.AE2Draw;
 import com.gtnllib.gui.theme.ae2.AE2ListRowPainter;
 import com.gtnllib.gui.theme.ae2.AE2Look;
 import com.gtnllib.gui.theme.ae2.AE2PanelPainter;
@@ -58,6 +61,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     public static final int AE2_SCROLL_COLUMN = AE2Theme.BIG_SCROLLER_WIDTH + 5;
     private static final int AE2_GUTTER = AE2_SCROLL_COLUMN + 1, PLAIN_GUTTER = SCROLLBAR + AE2Look.WELL_EDGE,
         ICON = 16, MIN_ROW = ICON, MIN_NUMBER_WIDTH = 32;
+    private static final int WHEEL_MILLIS = 110, WHEEL_DELTA = 120;
 
     /**
      * The number field of a row.
@@ -79,14 +83,16 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     public static class Row {
 
         private ItemStack icon;
-        private String text, detail = "";
+        private String text, detail = "", tooltip;
         private int color = TEXT, detailColor;
-        private boolean selected, header, available = true;
-        private Runnable click, secondary;
+        private boolean selected, header, keepOpen, available = true;
+        private Runnable click, secondary, doubleClick;
         private List<Row> options;
         private Boolean checked;
         private Numeric number;
         private Object key;
+        private Widget<?> control;
+        private int controlWidth;
 
         private Row(ItemStack icon, String text) {
             this.icon = icon;
@@ -96,6 +102,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         private Row copy() {
             Row copy = new Row(icon, text);
             copy.detail = detail;
+            copy.tooltip = tooltip;
             copy.color = color;
             copy.detailColor = detailColor;
             copy.selected = selected;
@@ -103,10 +110,14 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             copy.available = available;
             copy.click = click;
             copy.secondary = secondary;
+            copy.doubleClick = doubleClick;
             copy.options = options;
             copy.checked = checked;
             copy.number = number;
             copy.key = key;
+            copy.keepOpen = keepOpen;
+            copy.control = control;
+            copy.controlWidth = controlWidth;
             return copy;
         }
 
@@ -233,6 +244,20 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             return row;
         }
 
+        /** Returns a copy of this row that runs the action on a left double-click. */
+        public Row onDoubleClick(Runnable action) {
+            Row row = copy();
+            row.doubleClick = action;
+            return row;
+        }
+
+        /** Returns a copy of this row that shows a tooltip line when hovered. */
+        public Row withTooltip(String tooltip) {
+            Row row = copy();
+            row.tooltip = tooltip;
+            return row;
+        }
+
         /**
          * Returns a copy of this row whose detail alone is drawn in another color; {@link #GOOD} and {@link #BAD}
          * follow the AE2 theme like row colors do.
@@ -243,6 +268,34 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         public Row withDetailColor(int color) {
             Row row = copy();
             row.detailColor = color;
+            return row;
+        }
+
+        /**
+         * Returns a copy of this dropdown row that stays open when one of its options is clicked, for options the
+         * player goes through one after the other. While such a dropdown is open, only its selected option is
+         * highlighted.
+         *
+         * @return the new row
+         */
+        public Row keepOpen() {
+            Row row = copy();
+            row.keepOpen = true;
+            return row;
+        }
+
+        /**
+         * Returns a copy of this row with a widget against its right end, such as a button in a header; a header's line
+         * ends before it. Pass the same widget every time the row is built.
+         *
+         * @param control widget; its size and place are set by the list
+         * @param width   widget width in pixels
+         * @return the new row
+         */
+        public Row withControl(Widget<?> control, int width) {
+            Row row = copy();
+            row.control = control;
+            row.controlWidth = width;
             return row;
         }
 
@@ -270,15 +323,33 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private final List<Row> entryRows = new ArrayList<>();
     private final IntList entryTops = new IntArrayList();
     private final List<Object> entryIdentities = new ArrayList<>();
+    private final List<Widget<?>> controls = new ArrayList<>();
+    private final IntList controlTops = new IntArrayList();
     private final List<Row> rows = new ArrayList<>();
     private final BooleanList nested = new BooleanArrayList();
     private final List<Object> identities = new ArrayList<>();
     private final Object2IntOpenHashMap<String> counts = new Object2IntOpenHashMap<>();
-    private Object expanded;
-    private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH;
-    private boolean revealSelected, numberWheel;
-    private final Scrollbar scrollbar = new Scrollbar(() -> scroll, this::maxScroll, this::scrollTo)
-        .plainBar(PlainLook.THIN_SCROLL_BAR, this::visibleRows);
+    private Object expanded, flattenedExpansion, lastClickKey;
+    private BooleanSupplier ready;
+    private List<Row> flattenedSource;
+    private boolean reuseRows;
+    private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH, lastClickIndex = -1;
+    private int wheelFrom, wheelTarget;
+    private long wheelStart, lastClickAt;
+    private boolean revealSelected, numberWheel, scrollLabels, smooth, hasControls;
+    private final Scrollbar scrollbar = new Scrollbar(() -> scroll, this::maxScroll, this::scrollTo) {
+
+        @Override
+        public @NotNull Result onMousePressed(int mouseButton) {
+            if (mouseButton == 0) wheelTarget = scroll;
+            return super.onMousePressed(mouseButton);
+        }
+
+        @Override
+        public boolean onMouseScroll(UpOrDown direction, int amount) {
+            return IconRowList.this.onMouseScroll(direction, amount);
+        }
+    }.plainBar(PlainLook.THIN_SCROLL_BAR, this::visibleHeight);
 
     /**
      * Creates a list over a supplier of rows. The caller sets its size.
@@ -288,6 +359,12 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
      */
     public IconRowList(Supplier<List<Row>> source) {
         this.source = source;
+        tooltipAutoUpdate(true).tooltipBuilder(lines -> {
+            int index = hoveredRow();
+            if (index < 0 || index >= rows.size()) return;
+            String tip = rows.get(index).tooltip;
+            if (tip != null && !tip.isEmpty()) lines.addLine(tip);
+        });
         child(
             scrollbar.right(0)
                 .top(0)
@@ -296,15 +373,55 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     }
 
     /**
+     * Reuses the flattened rows until the supplier returns a different list or a dropdown changes.
+     * Only use this with suppliers that replace the list whenever any row or option changes.
+     */
+    public IconRowList reuseRows() {
+        reuseRows = true;
+        return this;
+    }
+
+    public IconRowList readyWhen(BooleanSupplier ready) {
+        this.ready = ready;
+        return this;
+    }
+
+    /** Enables pixel scrolling and wheel interpolation. Rows with child widgets keep whole-row alignment. */
+    public IconRowList smoothScroll() {
+        smooth = true;
+        return this;
+    }
+
+    /** Scroll overflowing row labels between their ends while keeping icons and details fixed. */
+    public IconRowList scrollLabels(boolean enabled) {
+        scrollLabels = enabled;
+        return this;
+    }
+
+    /**
      * Scrolls back to the first row.
      */
     public void scrollToTop() {
+        lastClickIndex = -1;
         scrollTo(0);
     }
 
-    private void scrollTo(int row) {
-        scroll = row;
-        placeEntries();
+    private void scrollTo(int pixels) {
+        scroll = wheelTarget = clampScroll(pixels);
+        if (hasControls) placeEntries();
+    }
+
+    /**
+     * Moves the view by a number of rows with the next update. Call it from the row supplier when rows appear or vanish
+     * above the view, so that the player keeps seeing the same rows.
+     *
+     * @param rows rows to move down, negative to move up
+     */
+    public void scrollBy(int rows) {
+        int delta = rows * rowHeight;
+        scroll = Math.max(0, scroll + delta);
+        wheelFrom += delta;
+        wheelTarget = Math.max(0, wheelTarget + delta);
     }
 
     /**
@@ -317,7 +434,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
 
     /**
      * Sets the height of every row; the standard is {@link #ROW}. Text, icons, check boxes, carets and number fields
-     * stay centred in the row. Make the list's inner height a multiple of it, or a strip stays empty at the bottom.
+     * stay centred in the row. Use {@link #smoothScroll()} to show partial rows in lists without child controls.
      *
      * @param rowHeight row height in pixels, at least 16 so a 16-pixel item icon fits
      */
@@ -353,6 +470,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private void resizeEntries() {
         for (NumberEntryWidget entry : entries) entry.size(numberWidth, rowHeight - 2);
         entryTops.replaceAll(top -> -1);
+        controlTops.replaceAll(top -> -1);
         scheduleResize();
     }
 
@@ -388,12 +506,35 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         super.onUpdate();
         // MUI2 updates hidden widgets too; a hidden list has nothing to rebuild.
         if (!isValid() || !areAncestorsEnabled()) return;
+        List<Row> current = source.get();
+        if (!reuseRows || current != flattenedSource || !Objects.equals(expanded, flattenedExpansion)) {
+            flatten(current);
+            if (reuseRows) {
+                flattenedSource = current;
+                flattenedExpansion = expanded;
+            }
+        }
+        if (revealSelected && getArea().height >= rowHeight) {
+            revealSelected = false;
+            for (int i = 0; i < rows.size(); i++) {
+                if (!rows.get(i).selected) continue;
+                scroll = wheelTarget = pixelScrolling() ? i * rowHeight - (visibleHeight() - rowHeight) / 2
+                    : (i - visibleRows() / 2) * rowHeight;
+                break;
+            }
+        }
+        updateViewport();
+    }
+
+    private void flatten(List<Row> current) {
+        hasControls = false;
         rows.clear();
         nested.clear();
         identities.clear();
         counts.clear();
         boolean expandedPresent = false;
-        for (Row row : source.get()) {
+        for (Row row : current) {
+            hasControls |= row.number != null || row.control != null;
             int count = counts.addTo(row.text, 1);
             Object identity = row.key != null ? row.key
                 : row.options != null || row.number != null ? new Occurrence(row.text, count) : null;
@@ -408,6 +549,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             }
             int optionIndex = 0;
             for (Row option : row.options) {
+                hasControls |= option.number != null || option.control != null;
                 rows.add(option);
                 nested.add(true);
                 identities.add(
@@ -419,30 +561,21 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             }
         }
         if (!expandedPresent) expanded = null;
-        if (revealSelected && getArea().height >= rowHeight) {
-            revealSelected = false;
-            for (int i = 0; i < rows.size(); i++) {
-                if (!rows.get(i).selected) continue;
-                scroll = i - visibleRows() / 2;
-                break;
-            }
-        }
-        scroll = Math.max(0, Math.min(scroll, maxScroll()));
-        placeEntries();
     }
 
     private void placeEntries() {
         int used = 0;
         boolean moved = false;
-        for (int i = 0; i < visibleRows() && scroll + i < rows.size(); i++) {
-            Row row = rows.get(scroll + i);
+        int first = scroll / rowHeight;
+        for (int i = 0; i < visibleRows() && first + i < rows.size(); i++) {
+            Row row = rows.get(first + i);
             if (row.number == null) continue;
             if (used == entries.size()) {
                 addEntry();
                 moved = true;
             }
             NumberEntryWidget entry = entries.get(used);
-            Object identity = identities.get(scroll + i);
+            Object identity = identities.get(first + i);
             boolean rebound = !Objects.equals(entryIdentities.get(used), identity);
             // End editing before rebinding so focus callbacks still address the previous row.
             if (rebound && entry.isEditing()) getContext().removeFocus();
@@ -469,7 +602,35 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             entryRows.set(i, null);
             entryIdentities.set(i, null);
         }
-        if (moved) scheduleResize();
+        if (placeControls() || moved) scheduleResize();
+    }
+
+    private boolean placeControls() {
+        boolean moved = false;
+        int first = scroll / rowHeight, last = Math.min(visibleRows(), rows.size() - first);
+        for (Widget<?> control : controls) {
+            boolean shown = false;
+            for (int i = 0; i < last && !shown; i++) shown = rows.get(first + i).control == control;
+            control.setEnabled(shown);
+        }
+        for (int i = 0; i < last; i++) {
+            Row row = rows.get(first + i);
+            if (row.control == null) continue;
+            int index = controls.indexOf(row.control), top = edge + i * rowHeight + 1;
+            if (index < 0) {
+                index = controls.size();
+                controls.add(row.control);
+                controlTops.add(-1);
+                addChild(row.control, -1);
+            }
+            if (controlTops.getInt(index) == top) continue;
+            controlTops.set(index, top);
+            row.control.size(row.controlWidth, rowHeight - 2)
+                .right(gutter + 2)
+                .top(top);
+            moved = true;
+        }
+        return moved;
     }
 
     private void addEntry() {
@@ -507,21 +668,49 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             .right(themed ? 0 : AE2Look.WELL_EDGE);
         for (NumberEntryWidget entry : entries) entry.right(gutter + 2);
         entryTops.replaceAll(top -> -1);
+        controlTops.replaceAll(top -> -1);
     }
 
     @Override
     public void postResize() {
         super.postResize();
-        scroll = Math.max(0, Math.min(scroll, maxScroll()));
-        placeEntries();
+        updateViewport();
+    }
+
+    private void updateViewport() {
+        scroll = clampScroll(scroll);
+        if (pixelScrolling()) {
+            wheelTarget = clampScroll(wheelTarget);
+            wheelFrom = clampScroll(wheelFrom);
+        } else wheelTarget = scroll;
+        if (hasControls || !entries.isEmpty() || !controls.isEmpty()) placeEntries();
+    }
+
+    private boolean pixelScrolling() {
+        return smooth && !hasControls;
     }
 
     private int visibleRows() {
         return Math.max(1, (getArea().height - 2 * edge) / rowHeight);
     }
 
+    private int visibleHeight() {
+        return pixelScrolling() ? Math.max(0, getArea().height - 2 * edge) : visibleRows() * rowHeight;
+    }
+
     private int maxScroll() {
-        return Math.max(0, rows.size() - visibleRows());
+        return Math.max(0, rows.size() * rowHeight - visibleHeight());
+    }
+
+    private int clampScroll(int pixels) {
+        int value = Math.max(0, Math.min(maxScroll(), pixels));
+        return pixelScrolling() ? value : (value + rowHeight / 2) / rowHeight * rowHeight;
+    }
+
+    private void advanceWheel(long now) {
+        if (scroll == wheelTarget) return;
+        double remaining = Math.max(0, 1 - (now - wheelStart) / (double) WHEEL_MILLIS);
+        scroll = wheelTarget + (int) Math.round((wheelFrom - wheelTarget) * remaining * remaining * remaining);
     }
 
     private boolean inGutter() {
@@ -531,8 +720,9 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private int hoveredRow() {
         if (!isHovering() || inGutter()) return -1;
         int mouseY = getContext().getMouseY() - edge;
-        int row = scroll + Math.floorDiv(mouseY, rowHeight);
-        return mouseY >= 0 && row < rows.size() && mouseY < visibleRows() * rowHeight ? row : -1;
+        if (mouseY < 0 || mouseY >= visibleHeight()) return -1;
+        int row = (scroll + mouseY) / rowHeight;
+        return row < rows.size() ? row : -1;
     }
 
     @Override
@@ -540,25 +730,37 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         AE2Look look = AE2Look.of(this);
         int width = getArea().width, height = getArea().height;
         look.drawWell(0, 0, look.isAE2() ? width - AE2_SCROLL_COLUMN : width, height);
+        if (scroll != wheelTarget) advanceWheel(Minecraft.getSystemTime());
+        int viewport = visibleHeight();
+        boolean clip = scroll % rowHeight != 0 || viewport % rowHeight != 0;
+        if (clip) Stencil.apply(edge, edge, width - gutter - edge, viewport, context);
+        try {
+            drawRows(context, widgetTheme, look, width - gutter, viewport);
+        } finally {
+            if (clip) Stencil.remove();
+        }
+    }
+
+    private void drawRows(ModularGuiContext context, WidgetThemeEntry<?> widgetTheme, AE2Look look, int rowRight,
+        int viewport) {
         FontRenderer font = Minecraft.getMinecraft().fontRenderer;
-        int hovered = hoveredRow(), visible = visibleRows(), textTop = AE2ListRowPainter.textTop(rowHeight);
-        int rowRight = width - gutter, textRight = rowRight - 2;
-        for (int i = 0; i < visible && scroll + i < rows.size(); i++) {
-            int index = scroll + i;
+        int hovered = hoveredRow(), textTop = AE2ListRowPainter.textTop(rowHeight), textRight = rowRight - 2;
+        int end = Math.min(rows.size(), (scroll + viewport + rowHeight - 1) / rowHeight);
+        for (int index = scroll / rowHeight; index < end; index++) {
             Row row = rows.get(index);
-            int top = edge + i * rowHeight, left = edge + (nested.getBoolean(index) ? INDENT : 0);
+            int top = edge + index * rowHeight - scroll, left = edge + (nested.getBoolean(index) ? INDENT : 0);
             boolean usable = row.available, lit = usable && index == hovered, shadow = usable && look.listShadow();
             int textColor = usable ? color(look, row.color, look.listText()) : look.listMuted();
             int detailColor = usable
                 ? color(look, row.detailColor != 0 ? row.detailColor : row.color, look.listDetail())
                 : look.listMuted();
             if (nested.getBoolean(index)) GuiDraw.drawRect(edge, top, rowRight - edge, rowHeight, look.nested());
-            if (usable && row.selected) {
+            boolean selected = usable && row.selected && !(row.keepOpen && isExpanded(identities.get(index)));
+            if (selected) {
                 look.drawSelectedRow(left, top, rowRight - left, rowHeight);
                 textColor = detailColor = look.selectedText();
             }
-            if (lit && !row.header && !row.selected)
-                GuiDraw.drawRect(left, top, rowRight - left, rowHeight, look.hover());
+            if (lit && !row.header && !selected) GuiDraw.drawRect(left, top, rowRight - left, rowHeight, look.hover());
             int textLeft = left + 3;
             if (row.icon != null) {
                 new ItemDrawable(row.icon)
@@ -567,6 +769,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             }
             int right = textRight;
             if (row.number != null) right -= numberWidth + 2;
+            if (row.control != null) right -= row.controlWidth + 2;
             if (row.options != null) {
                 AE2PanelPainter.drawCaret(
                     textRight - CARET + 2,
@@ -579,12 +782,34 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
                 right -= AE2ListRowPainter.drawCheckbox(look, textRight, top, rowHeight, row.checked, lit, usable) + 3;
             String detail = row.detail == null ? "" : row.detail;
             int detailWidth = detail.isEmpty() ? 0 : font.getStringWidth(detail) + 3, textY = top + textTop;
-            if (!detail.isEmpty()) font.drawString(detail, right - detailWidth + 3, textY, detailColor, shadow);
-            String text = font.trimStringToWidth(row.text, Math.max(0, right - detailWidth - textLeft));
-            if (row.header) AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, rowRight);
-            else font.drawString(text, textLeft, textY, textColor, shadow);
+            if (!detail.isEmpty()) AE2Draw.text(detail, right - detailWidth + 3, textY, detailColor, shadow);
+            int room = right - detailWidth - textLeft;
+            if (room <= 0) continue;
+            if (row.header) {
+                String text = font.trimStringToWidth(row.text, room);
+                int lineEnd = row.control == null ? rowRight : rowRight - row.controlWidth - 2;
+                AE2ListRowPainter.drawHeader(look, text, textLeft, top, rowHeight, lineEnd);
+            } else if (scrollLabels) {
+                int overflow = font.getStringWidth(row.text) - room;
+                if (overflow > 0) {
+                    Stencil.apply(textLeft, top, room, rowHeight, context);
+                    try {
+                        AE2Draw.text(row.text, textLeft - scrollOffset(overflow), textY, textColor, shadow);
+                    } finally {
+                        Stencil.remove();
+                    }
+                } else AE2Draw.text(row.text, textLeft, textY, textColor, shadow);
+            } else AE2Draw.text(font.trimStringToWidth(row.text, room), textLeft, textY, textColor, shadow);
         }
-        GL11.glColor4f(1f, 1f, 1f, 1f);
+    }
+
+    private static int scrollOffset(int overflow) {
+        // Pause at both ends and keep longer labels moving at a readable speed.
+        long duration = Math.max(900L, overflow * 32L);
+        long half = duration + 1000L;
+        long phase = Minecraft.getSystemTime() % (2 * half);
+        long elapsed = Math.min(phase, 2 * half - phase) - 500L;
+        return (int) (Math.min(duration, Math.max(0L, elapsed)) * overflow / duration);
     }
 
     // Set through a call so that other mods read the marker colors at run time instead of compiling their values in.
@@ -599,6 +824,9 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
 
     @Override
     public @NotNull Result onMousePressed(int mouseButton) {
+        if (mouseButton != 0) lastClickIndex = -1;
+        if (ready != null && (!ready.getAsBoolean() || reuseRows && source.get() != flattenedSource))
+            return Result.ACCEPT;
         int index = hoveredRow();
         if (index < 0) return Result.ACCEPT;
         Row row = rows.get(index);
@@ -616,17 +844,47 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         if (row.options != null) {
             expanded = isExpanded(identities.get(index)) ? null : identities.get(index);
             Interactable.playButtonClickSound();
-        } else if (row.click != null) {
-            row.click.run();
-            if (nested.getBoolean(index)) expanded = null;
+        } else if (row.click != null || row.doubleClick != null) {
+            long now = Minecraft.getSystemTime();
+            Object key = row.key == null ? row.text : row.key;
+            boolean dbl = row.doubleClick != null && index == lastClickIndex
+                && Objects.equals(key, lastClickKey)
+                && now - lastClickAt <= 350L;
+            lastClickKey = key;
+            lastClickIndex = dbl || row.doubleClick == null ? -1 : index;
+            lastClickAt = now;
+            if (row.click != null) row.click.run();
+            if (dbl) row.doubleClick.run();
+            if (nested.getBoolean(index) && !dropdownOf(index).keepOpen) expanded = null;
             Interactable.playButtonClickSound();
         }
         return Result.SUCCESS;
     }
 
+    private Row dropdownOf(int option) {
+        int index = option;
+        while (nested.getBoolean(index)) index--;
+        return rows.get(index);
+    }
+
     @Override
     public boolean onMouseScroll(UpOrDown scrollDirection, int amount) {
-        scrollbar.scroll(scrollDirection);
+        int direction = -scrollDirection.modifier;
+        if (!pixelScrolling()) {
+            scrollTo(scroll + direction * rowHeight);
+            return true;
+        }
+        long now = Minecraft.getSystemTime();
+        advanceWheel(now);
+        // Accumulate notches against the destination. A reversal takes effect at the current position.
+        int base = Integer.signum(wheelTarget - scroll) == direction ? wheelTarget : scroll;
+        int step = 2 * rowHeight;
+        int target = clampScroll(base + direction * step * Math.max(1, amount / WHEEL_DELTA));
+        if (target == wheelTarget) return true;
+        wheelTarget = target;
+        wheelStart = now;
+        // Only ease the last step so a burst never leaves a long animation queue.
+        wheelFrom = scroll = wheelTarget - direction * Math.min(step, Math.abs(wheelTarget - scroll));
         return true;
     }
 

@@ -20,6 +20,7 @@ public class FxCamera {
 
     private static Vec3d position = Vec3d.ZERO;
     private static float focalX = 1F, focalY = 1F;
+    private static double planeX = Math.sqrt(2), planeY = Math.sqrt(2);
 
     public static Vec3d position() {
         return position;
@@ -40,6 +41,8 @@ public class FxCamera {
         if (PROJECTION.get(0) > 0 && PROJECTION.get(5) > 0) {
             focalX = PROJECTION.get(0);
             focalY = PROJECTION.get(5);
+            planeX = Math.sqrt((double) focalX * focalX + 1);
+            planeY = Math.sqrt((double) focalY * focalY + 1);
         }
         MATRIX.clear();
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, MATRIX);
@@ -75,16 +78,17 @@ public class FxCamera {
     }
 
     public static boolean inView(Vec3d center, double radius) {
-        Vec3d offset = center.subtract(position);
-        double x = offset.x(), y = offset.y(), z = offset.z();
-        return inFrustum(
-            new Vec3d(
-                ROTATION[0] * x + ROTATION[1] * y + ROTATION[2] * z,
-                ROTATION[3] * x + ROTATION[4] * y + ROTATION[5] * z,
-                ROTATION[6] * x + ROTATION[7] * y + ROTATION[8] * z),
-            radius,
-            focalX,
-            focalY);
+        return inView(center.x(), center.y(), center.z(), radius);
+    }
+
+    public static boolean inView(double centerX, double centerY, double centerZ, double radius) {
+        double x = centerX - position.x(), y = centerY - position.y(), z = centerZ - position.z();
+        double depth = ROTATION[6] * x + ROTATION[7] * y + ROTATION[8] * z;
+        if (depth > radius) return false;
+        double across = ROTATION[0] * x + ROTATION[1] * y + ROTATION[2] * z;
+        if (focalX * Math.abs(across) + depth > radius * planeX) return false;
+        double up = ROTATION[3] * x + ROTATION[4] * y + ROTATION[5] * z;
+        return focalY * Math.abs(up) + depth <= radius * planeY;
     }
 
     public static boolean inFrustum(Vec3d eyeSpace, double radius, double focalX, double focalY) {
