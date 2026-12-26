@@ -250,6 +250,11 @@ public class FxBlockFaces {
         }
     }
 
+    /** Returns the current capture position, or -1 when rendering directly to a display list. */
+    public static int capturedVertices() {
+        return capture != null && Tessellator.instance == capture ? capture.vertices() : -1;
+    }
+
     /**
      * Leaves out the rest of a face whose renderer stopped halfway.
      */

@@ -5,18 +5,25 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.RenderBlocks;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Blocks;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.IIcon;
 import net.minecraft.world.World;
 import net.minecraftforge.client.ForgeHooksClient;
+import net.minecraftforge.client.MinecraftForgeClient;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
@@ -28,6 +35,7 @@ import com.gtnllib.client.fx.world.FxBlockCells.Part;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
 /**
@@ -58,6 +66,8 @@ public class FxBlockMesh {
         private final Section whole;
         private Section next;
         private FxBlockFaces drawn;
+        private List<TileEntity> tiles;
+        private IntArrayList animated;
         private boolean dirty = true, borrows, blended;
 
         private Section(Part part) {
@@ -82,8 +92,12 @@ public class FxBlockMesh {
             return borrows ? whole.blended : blended;
         }
 
-        private FxBlockFaces shown() {
-            return borrows ? whole.drawn : drawn;
+        private Section source() {
+            return borrows ? whole : this;
+        }
+
+        private boolean drawable() {
+            return drawn != null || tiles != null || animated != null;
         }
 
         private void use(FxBlockFaces other) {
@@ -96,6 +110,11 @@ public class FxBlockMesh {
     private final List<Section> sections = new ArrayList<>();
     private List<Section> queue = sections;
     private final List<FxBlockFaces> shownFaces = new ArrayList<>();
+    private final List<TileEntity> shownTiles = new ArrayList<>();
+    private final IntArrayList shownAnimated = new IntArrayList();
+    private RenderBlocks animatedRenderer;
+    private final Set<Class<?>> failedTiles = new HashSet<>();
+    private final IntOpenHashSet tileCandidates = new IntOpenHashSet();
     private final IntArrayList drawnCells = new IntArrayList(), blendedCells = new IntArrayList(),
         modelCells = new IntArrayList();
     private Object key;
@@ -153,6 +172,10 @@ public class FxBlockMesh {
         sliceChanged = false;
         excluded.clear();
         shownFaces.clear();
+        shownTiles.clear();
+        shownAnimated.clear();
+        animatedRenderer = null;
+        failedTiles.clear();
     }
 
     /**
@@ -189,7 +212,8 @@ public class FxBlockMesh {
             for (Section to = firstOfCube[cube.index]; to != null && from != null; to = to.next, from = from.next) {
                 to.use(from.drawn == null ? null : from.drawn.share());
                 to.blended = from.blended;
-                to.dirty = from.dirty || touched[cube.index];
+                // Animated indices belong to the old cell order even when all blocks in the cube match.
+                to.dirty = from.dirty || touched[cube.index] || from.animated != null;
             }
         }
         loose = true;
@@ -372,6 +396,8 @@ public class FxBlockMesh {
             section.dirty = false;
             section.borrows = uncut;
             section.use(null);
+            section.tiles = null;
+            section.animated = null;
         }
         sliceChanged = false;
         // A camera move can make an earlier section visible. Resume at the first deferred one.
@@ -407,7 +433,7 @@ public class FxBlockMesh {
         boolean blended = false;
         for (int i = 0; i < sections.size(); i++) {
             Section section = sections.get(i);
-            if (section.shown() == null || !visible.test(section)) continue;
+            if (!section.source().drawable() || !visible.test(section)) continue;
             target.add(section);
             blended |= section.hasTranslucentBlocks();
         }
@@ -436,12 +462,87 @@ public class FxBlockMesh {
         join();
         if (whole != null) whole.join();
         shownFaces.clear();
+        shownTiles.clear();
+        shownAnimated.clear();
         for (int i = 0; i < sections.size(); i++) {
             Section section = sections.get(i);
-            FxBlockFaces faces = section.shown();
-            if (faces != null && visible.test(section)) shownFaces.add(faces);
+            Section source = section.source();
+            if (!source.drawable() || !visible.test(section)) continue;
+            if (source.drawn != null) shownFaces.add(source.drawn);
+            if (source.animated != null) shownAnimated.addAll(source.animated);
+            if (source.tiles != null) {
+                for (int j = 0; j < source.tiles.size(); j++) shownTiles.add(source.tiles.get(j));
+            }
         }
         FxBlockFaces.draw(shownFaces);
+        if (!shownAnimated.isEmpty()) drawAnimated();
+        if (!shownTiles.isEmpty()) drawTiles();
+    }
+
+    private void drawAnimated() {
+        if (animatedRenderer == null) animatedRenderer = new RenderBlocks(view);
+        int previous = MinecraftForgeClient.getRenderPass(), worldPass = ForgeHooksClient.worldRenderPass;
+        Tessellator tessellator = Tessellator.instance;
+        tessellator.setTranslation(0, 0, 0);
+        tessellator.startDrawingQuads();
+        try {
+            renderPass(animatedRenderer, shownAnimated, 0);
+            renderPass(animatedRenderer, shownAnimated, 1);
+        } finally {
+            ForgeHooksClient.setRenderPass(previous);
+            ForgeHooksClient.worldRenderPass = worldPass;
+            tessellator.draw();
+        }
+    }
+
+    // TESRs can compile their own model lists. Invoke them outside both the mesh capture and its display list.
+    private void drawTiles() {
+        int previous = MinecraftForgeClient.getRenderPass(), worldPass = ForgeHooksClient.worldRenderPass;
+        float lightX = OpenGlHelper.lastBrightnessX, lightY = OpenGlHelper.lastBrightnessY;
+        float partialTicks = Minecraft.getMinecraft().timer.renderPartialTicks;
+        try {
+            for (int pass = 0; pass <= 1; pass++) {
+                ForgeHooksClient.setRenderPass(pass);
+                ForgeHooksClient.worldRenderPass = pass;
+                for (int i = 0; i < shownTiles.size(); i++) {
+                    TileEntity tile = shownTiles.get(i);
+                    if (tile.isInvalid() || failedTiles.contains(tile.getClass())) continue;
+                    try {
+                        if (tile.shouldRenderInPass(pass)) drawTile(tile, partialTicks);
+                    } catch (RuntimeException | LinkageError failure) {
+                        failedTiles.add(tile.getClass());
+                        GTNLLib.LOG.debug("Could not render tile in a block mesh: {}", tile, failure);
+                    }
+                }
+            }
+        } finally {
+            ForgeHooksClient.setRenderPass(previous);
+            ForgeHooksClient.worldRenderPass = worldPass;
+            OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, lightX, lightY);
+        }
+    }
+
+    private static void drawTile(TileEntity tile, float partialTicks) {
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushClientAttrib(GL11.GL_ALL_CLIENT_ATTRIB_BITS);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            OpenGlHelper.setActiveTexture(OpenGlHelper.defaultTexUnit);
+            OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240, 240);
+            TileEntityRendererDispatcher.instance
+                .renderTileEntityAt(tile, tile.xCoord, tile.yCoord, tile.zCoord, partialTicks);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopClientAttrib();
+            GL11.glPopAttrib();
+        }
     }
 
     // Waits until nothing changes any more, as a joined section that is compiled again has to be joined again.
@@ -532,6 +633,16 @@ public class FxBlockMesh {
      */
     protected void renderModels(IntArrayList cells) {}
 
+    /** Opts into the tile renderer when neither block pass produces any geometry. */
+    protected boolean useTileRenderer(Block block) {
+        return false;
+    }
+
+    /** Keeps time-dependent block icons out of the static vertex buffer. */
+    protected boolean isAnimated(Block block) {
+        return false;
+    }
+
     // Nothing of such a block can be seen, and its renderer would find that out much more slowly.
     private boolean isEnclosed(int cell) {
         // A cut can only open blocks, and only blocks next to it.
@@ -556,18 +667,27 @@ public class FxBlockMesh {
         drawnCells.clear();
         blendedCells.clear();
         modelCells.clear();
+        section.tiles = null;
+        section.animated = null;
+        tileCandidates.clear();
         for (int i = 0; i < section.cells.size(); i++) {
             int cell = section.cells.getInt(i);
             if (!view.isShown(cell) || isEnclosed(cell)) continue;
             Block block = cells.block(cell);
+            if (isAnimated(block)) {
+                if (section.animated == null) section.animated = new IntArrayList();
+                section.animated.add(cell);
+                continue;
+            }
             if (hasModel(block)) {
                 modelCells.add(cell);
                 continue;
             }
             drawnCells.add(cell);
+            if (useTileRenderer(block) && block.hasTileEntity(cells.meta(cell))) tileCandidates.add(cell);
             if (block.canRenderInPass(1)) blendedCells.add(cell);
         }
-        section.blended = !blendedCells.isEmpty() || !modelCells.isEmpty();
+        section.blended = !blendedCells.isEmpty() || !modelCells.isEmpty() || section.animated != null;
         if (drawnCells.isEmpty() && modelCells.isEmpty()) {
             section.use(null);
             return;
@@ -578,6 +698,7 @@ public class FxBlockMesh {
         RenderBlocks renderer = new RenderBlocks(view);
         EntityPlayer player = mc.thePlayer;
         World playerWorld = player == null ? null : player.worldObj;
+        int renderPass = MinecraftForgeClient.getRenderPass();
         int worldPass = ForgeHooksClient.worldRenderPass;
         try {
             // Some renderers (GT multiblock fronts) look tile entities up in the player's world at the drawn position.
@@ -590,10 +711,22 @@ public class FxBlockMesh {
                     () -> renderPass(renderer, drawnCells, 0),
                     () -> renderPass(renderer, blendedCells, 1),
                     modelCells.isEmpty() ? null : () -> renderModels(modelCells)));
+            if (!tileCandidates.isEmpty()) {
+                var candidates = tileCandidates.iterator();
+                while (candidates.hasNext()) {
+                    int cell = candidates.nextInt();
+                    TileEntity tile = cells.tile(cell);
+                    if (tile == null || !TileEntityRendererDispatcher.instance.hasSpecialRenderer(tile)) continue;
+                    if (section.tiles == null) section.tiles = new ArrayList<>();
+                    section.tiles.add(tile);
+                }
+                section.blended |= section.tiles != null;
+                tileCandidates.clear();
+            }
             loose = true;
             compiledAt = System.nanoTime();
         } finally {
-            ForgeHooksClient.setRenderPass(-1);
+            ForgeHooksClient.setRenderPass(renderPass);
             ForgeHooksClient.worldRenderPass = worldPass;
             mc.gameSettings.ambientOcclusion = ambientOcclusion;
             if (player != null) player.worldObj = playerWorld;
@@ -610,7 +743,13 @@ public class FxBlockMesh {
             // Some blocks remember the pass they are asked about for their renderer.
             if (!block.canRenderInPass(pass)) continue;
             try {
-                renderer.renderBlockByRenderType(block, x, y, z);
+                if (tileCandidates.isEmpty() || !tileCandidates.contains(cell)) {
+                    renderer.renderBlockByRenderType(block, x, y, z);
+                } else {
+                    int before = FxBlockFaces.capturedVertices();
+                    boolean drawnBlock = renderer.renderBlockByRenderType(block, x, y, z);
+                    if (before < 0 ? drawnBlock : before != FxBlockFaces.capturedVertices()) tileCandidates.remove(cell);
+                }
             } catch (RuntimeException e) {
                 GTNLLib.LOG.debug("Could not draw {} in a block mesh", block, e);
                 FxBlockFaces.dropHalfFace();
