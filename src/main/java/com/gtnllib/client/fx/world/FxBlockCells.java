@@ -167,6 +167,14 @@ public class FxBlockCells {
 
     private boolean findEnclosed(int cell) {
         int x = xs[cell], y = ys[cell], z = zs[cell];
+        // Six direct reads suffice away from cube boundaries.
+        if (inside(x) && inside(y) && inside(z)) {
+            int[] indices = cube(x >> 4, y >> 4, z >> 4).blocks;
+            int local = inCube(x, y, z);
+            return isFull(indices[local - 256]) && isFull(indices[local + 256])
+                && isFull(indices[local - 16]) && isFull(indices[local + 16])
+                && isFull(indices[local - 1]) && isFull(indices[local + 1]);
+        }
         return isFull(x - 1, y, z) && isFull(x + 1, y, z)
             && isFull(x, y - 1, z)
             && isFull(x, y + 1, z)
@@ -174,9 +182,17 @@ public class FxBlockCells {
             && isFull(x, y, z + 1);
     }
 
+    private static boolean inside(int coordinate) {
+        int local = coordinate & 15;
+        return local > 0 && local < 15;
+    }
+
+    private boolean isFull(int entry) {
+        return entry != 0 && block(entry - 1).isOpaqueCube();
+    }
+
     private boolean isFull(int x, int y, int z) {
-        int cell = at(x, y, z);
-        return cell >= 0 && block(cell).isOpaqueCube();
+        return isFull(at(x, y, z) + 1);
     }
 
     /**

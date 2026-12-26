@@ -2,6 +2,8 @@ package com.gtnllib.client.fx.world;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import net.irisshaders.iris.api.v0.IrisApi;
@@ -49,6 +51,8 @@ public class FxBlockFaces {
     private static final FloatBuffer MATRIX = BufferUtils.createFloatBuffer(16);
     private static final float[] MODELVIEW = new float[16], PROJECTION = new float[16];
     private static final double[] EYE = new double[4];
+    private static final List<FxBlockFaces> TRANSLUCENT = new ArrayList<>();
+    private static final Comparator<FxBlockFaces> BACK_TO_FRONT = Comparator.comparingDouble(faces -> faces.depth);
     private static boolean facing;
     private static Capture capture;
 
@@ -191,6 +195,7 @@ public class FxBlockFaces {
     private final int x, y, z;
     private final int[] first = new int[SIDES], count = new int[SIDES];
     private Shared shared;
+    private float depth;
     // Drawn after the faces: what needs another texture, or everything while a shader pack is on.
     private int list, users = 1;
 
@@ -337,6 +342,11 @@ public class FxBlockFaces {
      * Draws these sections with the texture and state set by the caller, blended faces last.
      */
     public static void draw(List<FxBlockFaces> sections) {
+        draw(sections, false);
+    }
+
+    /** Sorts only blended section ranges, retaining the joined buffer order for opaque faces. */
+    public static void draw(List<FxBlockFaces> sections, boolean sortTranslucent) {
         if (sections.isEmpty()) return;
         boolean blended = false, listed = false, joined = false;
         for (int i = 0; i < sections.size(); i++) {
@@ -351,7 +361,24 @@ public class FxBlockFaces {
             int list = sections.get(i).list;
             if (list != 0) GL11.glCallList(list);
         }
-        if (blended) drawSides(sections, BLENDED, BLENDED);
+        if (!blended) return;
+        if (!sortTranslucent || sections.size() == 1) {
+            drawSides(sections, BLENDED, BLENDED);
+            return;
+        }
+        if (!joined || !facing) read(GL11.GL_MODELVIEW_MATRIX, MODELVIEW);
+        try {
+            for (int i = 0; i < sections.size(); i++) {
+                FxBlockFaces faces = sections.get(i);
+                if (faces.count[BLENDED] == 0) continue;
+                faces.depth = MODELVIEW[2] * faces.x + MODELVIEW[6] * faces.y + MODELVIEW[10] * faces.z;
+                TRANSLUCENT.add(faces);
+            }
+            TRANSLUCENT.sort(BACK_TO_FRONT);
+            drawSides(TRANSLUCENT, BLENDED, BLENDED);
+        } finally {
+            TRANSLUCENT.clear();
+        }
     }
 
     private static void drawSides(List<FxBlockFaces> sections, int firstSide, int lastSide) {

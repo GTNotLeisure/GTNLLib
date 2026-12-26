@@ -63,6 +63,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
     private LongConsumer listener = ignored -> {};
     private LongSupplier fineStep;
     private boolean arrows = true, plusMinus;
+    private boolean rightClickReset = true;
     private final Availability availability = new Availability();
     private final WheelStep wheelStep = new WheelStep();
 
@@ -126,6 +127,12 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
      */
     public NumberEntryWidget resetValue(long reset) {
         this.reset = reset;
+        return this;
+    }
+
+    /** Disable reset for fields such as world coordinates where zero is not a useful default. */
+    public NumberEntryWidget rightClickReset(boolean enabled) {
+        rightClickReset = enabled;
         return this;
     }
 
@@ -435,6 +442,7 @@ public class NumberEntryWidget extends ParentWidget<NumberEntryWidget>
         public @NotNull Result onMousePressed(int mouseButton) {
             return availability.press(() -> {
                 if (mouseButton != 1 || !isHovering()) return super.onMousePressed(mouseButton);
+                if (!rightClickReset) return Result.ACCEPT;
                 reset();
                 return Result.SUCCESS;
             });

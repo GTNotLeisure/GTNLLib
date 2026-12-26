@@ -213,7 +213,7 @@ public class FxBlockMesh {
                 to.use(from.drawn == null ? null : from.drawn.share());
                 to.blended = from.blended;
                 // Animated indices belong to the old cell order even when all blocks in the cube match.
-                to.dirty = from.dirty || touched[cube.index] || from.animated != null;
+                to.dirty = from.dirty || touched[cube.index] || from.animated != null || from.tiles != null;
             }
         }
         loose = true;
@@ -382,6 +382,15 @@ public class FxBlockMesh {
      * @return true when every section is compiled
      */
     public boolean compile(long budgetNanos, Predicate<Section> ready) {
+        return compile(budgetNanos, ready, false);
+    }
+
+    /** Returns true when every visible section is ready. Off-screen sections stay queued for the next view. */
+    public boolean compileVisible(long budgetNanos, Predicate<Section> visible) {
+        return compile(budgetNanos, visible, true);
+    }
+
+    private boolean compile(long budgetNanos, Predicate<Section> ready, boolean visibleOnly) {
         if (settled == changes()) return true;
         long deadline = System.nanoTime() + budgetNanos;
         if (sliceChanged) compileCursor = 0;
@@ -407,8 +416,8 @@ public class FxBlockMesh {
             boolean borrowed = !section.dirty && section.borrows && section.whole.dirty;
             if (!section.dirty && !borrowed) continue;
             if (System.nanoTime() > deadline) {
-                next = Math.min(next, i);
-                break;
+                compileCursor = Math.min(next, i);
+                return false;
             }
             if (!ready.test(section)) {
                 next = Math.min(next, i);
@@ -418,7 +427,7 @@ public class FxBlockMesh {
             else compile(section);
         }
         compileCursor = next;
-        if (next != queue.size()) return false;
+        if (next != queue.size()) return visibleOnly;
         settled = changes();
         return true;
     }
@@ -454,11 +463,21 @@ public class FxBlockMesh {
         draw(sections, visible);
     }
 
+    /** Draws the visible sections with the blended geometry ordered from back to front. */
+    public void drawSorted(Predicate<Section> visible) {
+        draw(sections, visible, true);
+    }
+
     /**
      * Draws those of the given sections of this mesh that pass the test. Sections without visible faces are not
      * tested.
      */
     public void draw(List<Section> sections, Predicate<Section> visible) {
+        draw(sections, visible, false);
+    }
+
+    /** The caller can omit transparency sorting on depth-only passes. */
+    public void draw(List<Section> sections, Predicate<Section> visible, boolean sortTranslucent) {
         join();
         if (whole != null) whole.join();
         shownFaces.clear();
@@ -474,7 +493,7 @@ public class FxBlockMesh {
                 for (int j = 0; j < source.tiles.size(); j++) shownTiles.add(source.tiles.get(j));
             }
         }
-        FxBlockFaces.draw(shownFaces);
+        FxBlockFaces.draw(shownFaces, sortTranslucent);
         if (!shownAnimated.isEmpty()) drawAnimated();
         if (!shownTiles.isEmpty()) drawTiles();
     }

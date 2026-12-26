@@ -55,7 +55,8 @@ public class FxVoxelOutline {
             int x = unpackX(packed), y = unpackY(packed), z = unpackZ(packed);
             box(lines, x - LIFT, y - LIFT, z - LIFT, x + 1 + LIFT, y + 1 + LIFT, z + 1 + LIFT);
         }
-        return lines.toFloatArray();
+        // Each box contributes exactly twelve edges.
+        return lines.elements();
     }
 
     /**

@@ -3,6 +3,7 @@ package com.gtnllib.gui.widget;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
@@ -328,7 +329,8 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
     private final BooleanList nested = new BooleanArrayList();
     private final List<Object> identities = new ArrayList<>();
     private final Object2IntOpenHashMap<String> counts = new Object2IntOpenHashMap<>();
-    private Object expanded, flattenedExpansion;
+    private Object expanded, flattenedExpansion, lastClickKey;
+    private BooleanSupplier ready;
     private List<Row> flattenedSource;
     private boolean reuseRows;
     private int scroll, edge, gutter = SCROLLBAR, rowHeight = ROW, numberWidth = NUMBER_WIDTH, lastClickIndex = -1;
@@ -379,6 +381,11 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
         return this;
     }
 
+    public IconRowList readyWhen(BooleanSupplier ready) {
+        this.ready = ready;
+        return this;
+    }
+
     /** Enables pixel scrolling and wheel interpolation. Rows with child widgets keep whole-row alignment. */
     public IconRowList smoothScroll() {
         smooth = true;
@@ -395,6 +402,7 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
      * Scrolls back to the first row.
      */
     public void scrollToTop() {
+        lastClickIndex = -1;
         scrollTo(0);
     }
 
@@ -816,6 +824,9 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
 
     @Override
     public @NotNull Result onMousePressed(int mouseButton) {
+        if (mouseButton != 0) lastClickIndex = -1;
+        if (ready != null && (!ready.getAsBoolean() || reuseRows && source.get() != flattenedSource))
+            return Result.ACCEPT;
         int index = hoveredRow();
         if (index < 0) return Result.ACCEPT;
         Row row = rows.get(index);
@@ -835,8 +846,11 @@ public class IconRowList extends ParentWidget<IconRowList> implements Interactab
             Interactable.playButtonClickSound();
         } else if (row.click != null || row.doubleClick != null) {
             long now = Minecraft.getSystemTime();
-            boolean dbl = row.doubleClick != null && index == lastClickIndex && now - lastClickAt <= 350L;
-            lastClickIndex = dbl ? -1 : index;
+            Object key = row.key == null ? row.text : row.key;
+            boolean dbl = row.doubleClick != null && index == lastClickIndex && Objects.equals(key, lastClickKey)
+                && now - lastClickAt <= 350L;
+            lastClickKey = key;
+            lastClickIndex = dbl || row.doubleClick == null ? -1 : index;
             lastClickAt = now;
             if (row.click != null) row.click.run();
             if (dbl) row.doubleClick.run();
