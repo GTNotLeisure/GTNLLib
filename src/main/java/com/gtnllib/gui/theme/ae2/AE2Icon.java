@@ -167,7 +167,11 @@ public enum AE2Icon implements IconSource {
     /**
      * Horizontal mirror (hollow left triangle, dashed vertical axis, solid right triangle).
      */
-    MIRROR_HORIZONTAL(176, 64, null);
+    MIRROR_HORIZONTAL(176, 64, null),
+    /**
+     * Opens a remote terminal.
+     */
+    REMOTE_TERMINAL(192, 64, null);
 
     /**
      * Source coordinates within the AE2 icon sheet, in pixels.
