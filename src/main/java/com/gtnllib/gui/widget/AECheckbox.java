@@ -10,6 +10,10 @@ import com.gtnllib.gui.theme.AE2Theme;
 import com.gtnllib.gui.theme.ae2.AE2CheckboxPainter;
 import com.gtnllib.gui.theme.ae2.AE2Look;
 
+/**
+ * A labelled checkbox or radio button. It does not extend MUI2's {@code ToggleButton} because radio buttons
+ * select one option of a shared integer value. Pressing the selected option keeps it selected.
+ */
 public class AECheckbox extends ThemedButton<AECheckbox> {
 
     private final Supplier<String> label;

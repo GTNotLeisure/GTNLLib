@@ -1,5 +1,6 @@
 import java.io.File
 import org.gradle.external.javadoc.StandardJavadocDocletOptions
+import xyz.wagyourtail.jvmdg.gradle.task.files.DowngradeFiles
 
 plugins {
     id("com.gtnewhorizons.gtnhconvention")
@@ -30,6 +31,12 @@ tasks.withType<Javadoc>().configureEach {
 sourceSets.test {
     compileClasspath += sourceSets.main.get().compileClasspath
     runtimeClasspath += sourceSets.main.get().compileClasspath
+}
+
+for (taskName in listOf("downgradeMainClasses", "downgradeTestClasses")) {
+    tasks.named<DowngradeFiles>(taskName) {
+        outputMap.values.forEach { outputs.dir(it) }
+    }
 }
 
 tasks.test {

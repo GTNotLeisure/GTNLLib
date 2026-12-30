@@ -38,8 +38,10 @@ import static com.gtnllib.gui.theme.AE2Theme.TAB_BUTTON_SIZE;
 import static com.gtnllib.gui.theme.AE2Theme.TEXT_FIELD_HEIGHT;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import net.minecraft.util.ResourceLocation;
 
@@ -113,6 +115,16 @@ public class AE2Variant {
         0xFFFFFFFF);
 
     private static final AE2Variant[] BUILT_INS = { LIGHT, DARK, DARK_PURPLE };
+    static final Set<String> BUILT_IN_IDS;
+
+    static {
+        Set<String> ids = new HashSet<>();
+        for (AE2Variant variant : BUILT_INS) {
+            ids.add(variant.id);
+            ids.add(variant.menuId);
+        }
+        BUILT_IN_IDS = Set.copyOf(ids);
+    }
 
     private static final int PAGE_TAB_U = 128, PAGE_TAB_V = 128;
     private static final int PANEL_SIZE = 256, INSET_WIDTH = 8, INSET_HEIGHT = 9, FIELD_WIDTH = 128,

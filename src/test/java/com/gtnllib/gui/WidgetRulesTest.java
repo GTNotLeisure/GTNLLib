@@ -58,6 +58,7 @@ public class WidgetRulesTest {
         "ListRow",
         "NumberEntryWidget",
         "PageTabs",
+        "SearchableIconList",
         "UpgradesPanel",
         "ValueStepper",
         "VerticalButtonBar");

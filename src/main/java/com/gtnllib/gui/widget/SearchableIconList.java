@@ -10,6 +10,10 @@ import com.cleanroommc.modularui.widget.ParentWidget;
 import com.gtnllib.gui.theme.AE2Theme;
 import com.gtnllib.gui.widget.IconRowList.Row;
 
+/**
+ * Combines a fixed search field with a separately scrolling icon list. Only the results scroll when the
+ * player browses matches.
+ */
 public class SearchableIconList<T> extends ParentWidget<SearchableIconList<T>> {
 
     public static final int HEADER = AE2Theme.TEXT_FIELD_HEIGHT + 2;

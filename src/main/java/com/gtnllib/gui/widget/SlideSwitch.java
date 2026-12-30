@@ -30,6 +30,10 @@ import com.gtnllib.gui.theme.SkinDrawable;
 import com.gtnllib.gui.theme.ae2.AE2CheckboxPainter;
 import com.gtnllib.utils.TextRenderUtils;
 
+/**
+ * A switch that displays a supplied state. It does not extend MUI2's {@code ToggleButton} because the caller
+ * handles presses and decides when to change the state, for example after a server reply.
+ */
 public class SlideSwitch extends ButtonWidget<SlideSwitch> implements IAvailable<SlideSwitch> {
 
     private static final int LABEL_Y = 1, LABEL_END = 2;

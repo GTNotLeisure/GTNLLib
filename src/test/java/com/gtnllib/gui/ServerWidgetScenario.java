@@ -3,6 +3,7 @@ package com.gtnllib.gui;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import com.cleanroommc.modularui.api.drawable.IDrawable;
 import com.cleanroommc.modularui.api.drawable.IKey;
@@ -55,6 +56,8 @@ import com.gtnllib.gui.widget.NumberEntryWidget;
 import com.gtnllib.gui.widget.PageTabs;
 import com.gtnllib.gui.widget.ProgressBar;
 import com.gtnllib.gui.widget.Scrollbar;
+import com.gtnllib.gui.widget.SearchInputWidget;
+import com.gtnllib.gui.widget.SearchableIconList;
 import com.gtnllib.gui.widget.SettingToggleButton;
 import com.gtnllib.gui.widget.SlideSwitch;
 import com.gtnllib.gui.widget.StepSlider;
@@ -195,6 +198,13 @@ public class ServerWidgetScenario implements Runnable {
             .slot(new ItemSlot())
             .perColumn(1);
 
+        SearchableIconList<String> search = new SearchableIconList<>(
+            "Search",
+            "No matches",
+            (query, options) -> CompletableFuture.completedFuture(options),
+            value -> {},
+            (value, choose) -> IconRowList.Row.checkbox(value, false, choose));
+        search.options(Collections.singletonList("Auto"));
         ModularPanel panel = ModularPanel.defaultPanel("server_scenario");
         panel.child(new AE2Button(() -> "Apply", () -> {}).size(40, 20))
             .child(new NumberEntryWidget())
@@ -203,6 +213,8 @@ public class ServerWidgetScenario implements Runnable {
             .child(new ValueStepper(() -> "LV", step -> {}).size(84, 16))
             .child(new CycleDropdown<>("server_scenario_menu", String.class).choices(Arrays.asList("a", "b")))
             .child(new IconRowList(() -> rows))
+            .child(new SearchInputWidget("Search", () -> "", text -> {}))
+            .child(search)
             .child(new Scrollbar(() -> 0, () -> 0, row -> {}).size(AE2Theme.BIG_SCROLLER_WIDTH, 40))
             .child(new PageTabs(() -> 0, page -> {}).tab(() -> AE2Icon.GEAR, () -> "Settings"))
             .child(new StepSlider().size(60, 12))

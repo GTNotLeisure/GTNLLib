@@ -34,6 +34,10 @@ import com.google.gson.JsonObject;
 import com.gtnllib.gui.theme.SkinDrawable;
 import com.gtnllib.utils.ColorMath;
 
+/**
+ * A slider with discrete steps, tick marks and a value label. It does not extend MUI2's {@code SliderWidget}
+ * because dragging, wheel input and drawing must all use the same step positions along the track.
+ */
 public class StepSlider extends Widget<StepSlider>
     implements Interactable, IAvailable<StepSlider>, IWheelStep<StepSlider> {
 

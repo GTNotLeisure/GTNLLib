@@ -23,6 +23,10 @@ import com.cleanroommc.modularui.theme.SlotTheme;
 import com.cleanroommc.modularui.widget.Widget;
 import com.gtnewhorizon.gtnhlib.util.data.ItemId;
 
+/**
+ * A client-side item picker for recipe viewer drops. It does not extend MUI2's {@code PhantomItemSlot} because
+ * it stores only an {@link ItemId} and needs no inventory slot or container synchronization.
+ */
 public class GhostItemSlot extends Widget<GhostItemSlot>
     implements RecipeViewerGhostIngredientSlot<ItemStack>, RecipeViewerIngredientProvider, Interactable {
 
