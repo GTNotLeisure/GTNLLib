@@ -8,18 +8,24 @@ import java.util.Map;
 
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.world.World;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
+import net.minecraftforge.client.event.TextureStitchEvent;
 import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.event.world.WorldEvent;
 
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GLContext;
 
 import com.gtnewhorizon.gtnhlib.eventbus.EventBusSubscriber;
 import com.gtnewhorizon.gtnhlib.eventbus.Phase;
+import com.gtnllib.GTNLLib;
+import com.gtnllib.utils.ColorMath;
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
@@ -34,6 +40,10 @@ public class SpoceRenderHandler {
     private static final List<Animation> ACTIVE = new ArrayList<>();
     private static final FloatArrayList VERTICES = new FloatArrayList();
     private static final double[] angleScratch = new double[9];
+
+    private static SpoceShader shader;
+    private static boolean shaderFailed;
+    private static int displayLists;
 
     private static class Animation {
 
@@ -67,7 +77,14 @@ public class SpoceRenderHandler {
 
     @SubscribeEvent
     public static void onUnload(WorldEvent.Unload event) {
-        if (event.world.isRemote) clearAll();
+        if (!event.world.isRemote) return;
+        clearAll();
+        releaseResources();
+    }
+
+    @SubscribeEvent
+    public static void onReload(TextureStitchEvent.Post event) {
+        if (event.map.getTextureType() == 0) releaseResources();
     }
 
     @SubscribeEvent
@@ -105,51 +122,44 @@ public class SpoceRenderHandler {
 
     private static void render(World world, SpoceEffect effect, double x, double y, double z, float partial,
         float growth, Animation animation) {
-        double ticks = world.getTotalWorldTime() + (double) partial;
+        if (growth <= 0 || effect.layers()
+            .isEmpty()) return;
+        double degrees = (world.getTotalWorldTime() + (double) partial) * effect.speed();
+        float scale = growth * effect.scale();
+        var caps = GLContext.getCapabilities();
         GL11.glPushAttrib(
             GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT
                 | GL11.GL_LINE_BIT
                 | GL11.GL_COLOR_BUFFER_BIT
-                | GL11.GL_DEPTH_BUFFER_BIT);
+                | GL11.GL_DEPTH_BUFFER_BIT
+                | GL11.GL_TRANSFORM_BIT);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glPushMatrix();
         try {
             GL11.glTranslated(x, y, z);
-            GL11.glScalef(effect.scale(), effect.scale(), effect.scale());
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            GL11.glDisable(GL11.GL_LIGHTING);
             GL11.glDisable(GL11.GL_CULL_FACE);
             GL11.glDisable(GL11.GL_ALPHA_TEST);
             GL11.glEnable(GL11.GL_BLEND);
+            if (caps.OpenGL14) GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glDepthFunc(GL11.GL_LEQUAL);
             GL11.glDepthMask(false);
-            for (SpoceEffect.Layer layer : effect.layers()) {
-                float radius = (float) (layer.radius() * growth);
-                float time = (float) ((ticks * effect.speed() * layer.rotationMultiplier()) % 720);
-                float red = ((layer.rgb() >> 16) & 255) / 255f;
-                float green = ((layer.rgb() >> 8) & 255) / 255f;
-                float blue = (layer.rgb() & 255) / 255f;
-                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                GL11.glColor4f(red, green, blue, layer.alpha() * 0.3f);
-                drawSphere(radius);
-                GL11.glPushMatrix();
-                GL11.glRotatef(time, 0, 1, 0);
-                GL11.glRotatef(time * 0.5f, 1, 0, 0);
-                GL11.glColor4f(red * 1.2f, green * 1.2f, blue * 1.2f, layer.alpha() * 0.8f);
-                GL11.glLineWidth(2.0f);
-                drawBuckyBall(radius + 0.02f);
-                GL11.glPopMatrix();
-                if (layer.terrain() && animation != null) {
-                    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
-                    GL11.glLineWidth(4.0f);
-                    GL11.glColor4f(red * 1.5f, green * 1.5f, blue * 1.5f, layer.alpha());
-                    double actual = radius * effect.scale();
-                    GL11.glPushMatrix();
-                    float inverse = 1 / effect.scale();
-                    GL11.glScalef(inverse, inverse, inverse);
-                    drawCachedLines(
-                        growth < 1 ? buildGeometry(world, animation, actual)
-                            : animation.lines.computeIfAbsent(actual, r -> buildGeometry(world, animation, r)));
-                    GL11.glPopMatrix();
+            if (caps.OpenGL32 && OpenGlHelper.shadersSupported && !shaderFailed) {
+                try {
+                    if (shader == null) shader = new SpoceShader();
+                    if (shader.draw(effect.layers(), degrees, scale, animation != null)) return;
+                } catch (RuntimeException | LinkageError failure) {
+                    releaseResources();
+                    shaderFailed = true;
+                    GTNLLib.LOG.warn("Sphere shader unavailable, using fixed-function rendering until reload", failure);
                 }
+            }
+            int previousProgram = caps.OpenGL20 ? GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) : 0;
+            try {
+                if (previousProgram != 0) GL20.glUseProgram(0);
+                drawFallback(world, effect, degrees, scale, growth, animation);
+            } finally {
+                if (previousProgram != 0) GL20.glUseProgram(previousProgram);
             }
         } finally {
             GL11.glPopMatrix();
@@ -157,16 +167,87 @@ public class SpoceRenderHandler {
         }
     }
 
+    private static void drawFallback(World world, SpoceEffect effect, double degrees, float scale, float growth,
+        Animation animation) {
+        if (displayLists == 0) {
+            displayLists = GL11.glGenLists(2);
+            if (displayLists != 0) {
+                for (int i = 0; i < 2; i++) {
+                    GL11.glNewList(displayLists + i, GL11.GL_COMPILE);
+                    SpoceMesh.UNIT.emit(i == 1);
+                    GL11.glEndList();
+                }
+            }
+        }
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_FOG);
+        for (SpoceEffect.Layer layer : effect.layers()) {
+            if (layer.alpha() == 0) continue;
+            double radius = layer.radius() * scale;
+            float angle = (float) ((degrees * layer.rotationMultiplier()) % 720);
+            int wire = layer.wireRgb();
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glPushMatrix();
+            try {
+                GL11.glRotatef(angle, 0, 1, 0);
+                GL11.glRotatef(angle * 0.5f, 1, 0, 0);
+                GL11.glScaled(radius, radius, radius);
+                color(layer.rgb(), layer.alpha() * 0.2f);
+                drawMesh(false);
+                color(wire, layer.alpha() * 0.8f);
+                GL11.glLineWidth(2);
+                drawMesh(true);
+            } finally {
+                GL11.glPopMatrix();
+            }
+            if (layer.terrain() && animation != null && radius > 0.1 && radius <= 64) {
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+                GL11.glLineWidth(4);
+                color(ColorMath.scale(wire, 1.3f), layer.alpha());
+                drawCachedLines(
+                    growth < 1 ? buildGeometry(world, animation, radius)
+                        : animation.lines.computeIfAbsent(radius, r -> buildGeometry(world, animation, r)));
+            }
+        }
+    }
+
+    private static void color(int rgb, float alpha) {
+        GL11.glColor4f(ColorMath.red(rgb), ColorMath.green(rgb), ColorMath.blue(rgb), alpha);
+    }
+
+    private static void drawMesh(boolean seams) {
+        if (displayLists != 0) GL11.glCallList(displayLists + (seams ? 1 : 0));
+        else SpoceMesh.UNIT.emit(seams);
+    }
+
+    private static void releaseResources() {
+        if (shader != null) shader.close();
+        if (displayLists != 0) GL11.glDeleteLists(displayLists, 2);
+        shader = null;
+        shaderFailed = false;
+        displayLists = 0;
+    }
+
     private static float[] buildGeometry(World world, Animation effect, double radius) {
         VERTICES.clear();
-        if (radius > 64) return new float[0];
+        // Test a conservative shell around cell centers before accessing the world.
+        double inner = Math.max(0, radius - 1.5);
+        double innerSq = inner * inner, outerSq = (radius + 1.5) * (radius + 1.5);
         int radInt = (int) Math.ceil(radius + 1.0);
         int cx = (int) Math.floor(effect.x), cy = (int) Math.floor(effect.y), cz = (int) Math.floor(effect.z);
 
         for (int dx = -radInt; dx <= radInt; dx++) {
+            double x = cx + dx + 0.5 - effect.x;
             for (int dy = -radInt; dy <= radInt; dy++) {
+                double y = cy + dy + 0.5 - effect.y;
+                double xy = x * x + y * y;
+                if (xy > outerSq) continue;
                 for (int dz = -radInt; dz <= radInt; dz++) {
                     int wx = cx + dx, wy = cy + dy, wz = cz + dz;
+                    double z = wz + 0.5 - effect.z;
+                    double distanceSq = xy + z * z;
+                    if (distanceSq < innerSq || distanceSq > outerSq || !world.blockExists(wx, wy, wz)) continue;
                     Block block = world.getBlock(wx, wy, wz);
                     if (block.isAir(world, wx, wy, wz)) continue;
 
@@ -176,7 +257,8 @@ public class SpoceRenderHandler {
                     AxisAlignedBB box = bb.getOffsetBoundingBox(-effect.x, -effect.y, -effect.z);
                     if (isBoxIntersectingSphere(box, radius)) {
                         for (ForgeDirection dir : ForgeDirection.VALID_DIRECTIONS) {
-                            if (!world.getBlock(wx + dir.offsetX, wy + dir.offsetY, wz + dir.offsetZ)
+                            int nx = wx + dir.offsetX, ny = wy + dir.offsetY, nz = wz + dir.offsetZ;
+                            if (!world.blockExists(nx, ny, nz) || !world.getBlock(nx, ny, nz)
                                 .isOpaqueCube()) {
                                 appendAABBFace(dir, box, radius);
                             }
@@ -271,10 +353,15 @@ public class SpoceRenderHandler {
             if (r * Math.cos(aMid) < minU - 1E-4 || r * Math.cos(aMid) > maxU + 1E-4
                 || r * Math.sin(aMid) < minV - 1E-4
                 || r * Math.sin(aMid) > maxV + 1E-4) continue;
-            for (int j = 0; j < 8; j++) {
-                double a1 = aStart + (aEnd - aStart) * j / 8.0, a2 = aStart + (aEnd - aStart) * (j + 1) / 8.0;
-                addVert(face, r * Math.cos(a1), r * Math.sin(a1), rp);
-                addVert(face, r * Math.cos(a2), r * Math.sin(a2), rp);
+            // Bound chord error below the 0.005-block face offset, even on a full circle.
+            int segments = (int) Math.ceil((aEnd - aStart) * Math.sqrt(32 * r));
+            double u = r * Math.cos(aStart), v = r * Math.sin(aStart);
+            for (int j = 1; j <= segments; j++) {
+                addVert(face, u, v, rp);
+                double angle = aStart + (aEnd - aStart) * j / segments;
+                u = r * Math.cos(angle);
+                v = r * Math.sin(angle);
+                addVert(face, u, v, rp);
             }
         }
     }
@@ -313,48 +400,8 @@ public class SpoceRenderHandler {
 
     private static void drawCachedLines(float[] v) {
         if (v.length == 0) return;
-        Tessellator t = Tessellator.instance;
-        t.startDrawing(GL11.GL_LINES);
-        for (int i = 0; i < v.length; i += 3) t.addVertex(v[i], v[i + 1], v[i + 2]);
-        t.draw();
-    }
-
-    private static final double[] SPHERE = unitSphere(24);
-
-    private static double[] unitSphere(int segments) {
-        double[] vertices = new double[segments * segments * 12];
-        int index = 0;
-        for (int i = 0; i < segments; i++) {
-            for (int j = 0; j < segments; j++) {
-                for (int corner = 0; corner < 4; corner++) {
-                    double p = Math.PI * (i + (corner == 1 || corner == 2 ? 1 : 0)) / segments;
-                    double angle = 2 * Math.PI * (j + corner / 2) / segments;
-                    vertices[index++] = Math.sin(p) * Math.cos(angle);
-                    vertices[index++] = Math.cos(p);
-                    vertices[index++] = Math.sin(p) * Math.sin(angle);
-                }
-            }
-        }
-        return vertices;
-    }
-
-    private static void drawSphere(double radius) {
-        Tessellator tess = Tessellator.instance;
-        tess.startDrawingQuads();
-        for (int i = 0; i < SPHERE.length; i += 3) {
-            tess.addVertex(radius * SPHERE[i], radius * SPHERE[i + 1], radius * SPHERE[i + 2]);
-        }
-        tess.draw();
-    }
-
-    private static void drawBuckyBall(float r) {
-        Tessellator t = Tessellator.instance;
-        t.startDrawing(GL11.GL_LINES);
-        for (int[] e : BuckyBallGeometry.edges) {
-            double[] v1 = BuckyBallGeometry.vertices.get(e[0]), v2 = BuckyBallGeometry.vertices.get(e[1]);
-            t.addVertex(v1[0] * r, v1[1] * r, v1[2] * r);
-            t.addVertex(v2[0] * r, v2[1] * r, v2[2] * r);
-        }
-        t.draw();
+        GL11.glBegin(GL11.GL_LINES);
+        for (int i = 0; i < v.length; i += 3) GL11.glVertex3f(v[i], v[i + 1], v[i + 2]);
+        GL11.glEnd();
     }
 }
