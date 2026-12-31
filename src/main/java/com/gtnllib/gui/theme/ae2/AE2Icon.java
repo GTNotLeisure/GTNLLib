@@ -79,7 +79,7 @@ public enum AE2Icon implements IconSource {
     /**
      * Hidden state of a visibility control.
      */
-    INVISIBLE(32, 32, GuiTextures.INVISIBLE),
+    INVISIBLE(32, 32, null),
     /**
      * Upward arrow from a bar, such as raising something.
      */
@@ -99,7 +99,7 @@ public enum AE2Icon implements IconSource {
     /**
      * Turning arrow, such as a quarter turn.
      */
-    SHIFT_BACKWARD(208, 32, GuiTextures.SHIFT_BACKWARD),
+    SHIFT_BACKWARD(208, 32, null),
     /**
      * A page of text, such as a list.
      */
@@ -171,7 +171,11 @@ public enum AE2Icon implements IconSource {
     /**
      * Opens a remote terminal.
      */
-    REMOTE_TERMINAL(192, 64, null);
+    REMOTE_TERMINAL(192, 64, null),
+    /**
+     * Grip for a draggable title bar.
+     */
+    DRAG_HANDLE(208, 64, null);
 
     /**
      * Source coordinates within the AE2 icon sheet, in pixels.

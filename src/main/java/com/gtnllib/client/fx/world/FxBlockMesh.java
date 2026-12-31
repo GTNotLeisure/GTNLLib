@@ -54,6 +54,8 @@ public class FxBlockMesh {
     private static final long SETTLED_NANOS = 250_000_000L, JOIN_NANOS = 3_000_000L;
     private static final int WORTH_JOINING = 16;
 
+    private record PlacedTile(TileEntity tile, int x, int y, int z) {}
+
     public static class Section {
 
         /**
@@ -66,7 +68,7 @@ public class FxBlockMesh {
         private final Section whole;
         private Section next;
         private FxBlockFaces drawn;
-        private List<TileEntity> tiles;
+        private List<PlacedTile> tiles;
         private IntArrayList animated;
         private boolean dirty = true, borrows, blended;
 
@@ -110,7 +112,7 @@ public class FxBlockMesh {
     private final List<Section> sections = new ArrayList<>();
     private List<Section> queue = sections;
     private final List<FxBlockFaces> shownFaces = new ArrayList<>();
-    private final List<TileEntity> shownTiles = new ArrayList<>();
+    private final List<PlacedTile> shownTiles = new ArrayList<>();
     private final IntArrayList shownAnimated = new IntArrayList();
     private RenderBlocks animatedRenderer;
     private final Set<Class<?>> failedTiles = new HashSet<>();
@@ -525,10 +527,11 @@ public class FxBlockMesh {
                 ForgeHooksClient.setRenderPass(pass);
                 ForgeHooksClient.worldRenderPass = pass;
                 for (int i = 0; i < shownTiles.size(); i++) {
-                    TileEntity tile = shownTiles.get(i);
+                    PlacedTile placed = shownTiles.get(i);
+                    TileEntity tile = placed.tile();
                     if (tile.isInvalid() || failedTiles.contains(tile.getClass())) continue;
                     try {
-                        if (tile.shouldRenderInPass(pass)) drawTile(tile, partialTicks);
+                        if (tile.shouldRenderInPass(pass)) drawTile(placed, partialTicks);
                     } catch (RuntimeException | LinkageError failure) {
                         failedTiles.add(tile.getClass());
                         GTNLLib.LOG.debug("Could not render tile in a block mesh: {}", tile, failure);
@@ -542,7 +545,7 @@ public class FxBlockMesh {
         }
     }
 
-    private static void drawTile(TileEntity tile, float partialTicks) {
+    private static void drawTile(PlacedTile placed, float partialTicks) {
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         GL11.glPushClientAttrib(GL11.GL_ALL_CLIENT_ATTRIB_BITS);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -553,7 +556,7 @@ public class FxBlockMesh {
             OpenGlHelper.setActiveTexture(OpenGlHelper.defaultTexUnit);
             OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240, 240);
             TileEntityRendererDispatcher.instance
-                .renderTileEntityAt(tile, tile.xCoord, tile.yCoord, tile.zCoord, partialTicks);
+                .renderTileEntityAt(placed.tile(), placed.x(), placed.y(), placed.z(), partialTicks);
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPopMatrix();
@@ -738,7 +741,7 @@ public class FxBlockMesh {
                     TileEntity tile = cells.tile(cell);
                     if (tile == null || !TileEntityRendererDispatcher.instance.hasSpecialRenderer(tile)) continue;
                     if (section.tiles == null) section.tiles = new ArrayList<>();
-                    section.tiles.add(tile);
+                    section.tiles.add(new PlacedTile(tile, cells.x(cell), cells.y(cell), cells.z(cell)));
                 }
                 section.blended |= section.tiles != null;
                 tileCandidates.clear();
