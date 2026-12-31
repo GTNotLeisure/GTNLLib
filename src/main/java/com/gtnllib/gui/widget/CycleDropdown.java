@@ -2,6 +2,11 @@ package com.gtnllib.gui.widget;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 import net.minecraft.item.ItemStack;
 
@@ -13,12 +18,14 @@ import com.cleanroommc.modularui.api.drawable.IDrawable;
 import com.cleanroommc.modularui.api.drawable.IKey;
 import com.cleanroommc.modularui.api.value.IValue;
 import com.cleanroommc.modularui.api.widget.IWidget;
+import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.drawable.ItemDrawable;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.theme.WidgetTheme;
 import com.cleanroommc.modularui.theme.WidgetThemeEntry;
 import com.cleanroommc.modularui.utils.Alignment;
 import com.cleanroommc.modularui.widget.Widget;
+import com.cleanroommc.modularui.widgets.ButtonWidget;
 import com.cleanroommc.modularui.widgets.ListWidget;
 import com.cleanroommc.modularui.widgets.ScrollingTextWidget;
 import com.cleanroommc.modularui.widgets.TextWidget;
@@ -52,7 +59,11 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
     private final WheelStep wheelStep = new WheelStep();
     private T shown;
     private int menuWidth;
-    private boolean centredText;
+    private boolean centredText, ascendingWheel;
+    private BiFunction<String, List<T>, CompletableFuture<List<T>>> filter;
+    private String searchHint, noResults;
+    private SearchResults<T> search;
+    private boolean focusSearch;
 
     /**
      * Creates an empty dropdown. Set its value, its option widgets ({@code optionToWidget}) and its
@@ -77,7 +88,23 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
 
     @Override
     public @NotNull Result onMousePressed(int mouseButton) {
-        return availability.press(() -> super.onMousePressed(mouseButton));
+        return availability.press(() -> {
+            if (mouseButton == 1) {
+                if (isOpen()) closeMenu(false);
+                if (cycle(1)) {
+                    Interactable.playButtonClickSound();
+                    return Result.SUCCESS;
+                }
+                return Result.IGNORE;
+            }
+            return super.onMousePressed(mouseButton);
+        });
+    }
+
+    /** When enabled, scrolling up moves to the next option (matching numeric steppers). */
+    public CycleDropdown<T> ascendingWheel(boolean ascending) {
+        this.ascendingWheel = ascending;
+        return this;
     }
 
     @Override
@@ -87,10 +114,17 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
 
     @Override
     public void openMenu(boolean soft) {
+        boolean opening = !isOpen();
         super.openMenu(soft);
         Menu<?> menu = getMenu();
         if (!menu.isValid() || !(menu.getPanel() instanceof MenuPanel panel) || panel == getPanel()) return;
         MUI2Fixes.menuPanelTheme(panel, AE2Look.of(this));
+        if (opening && search != null) {
+            search.input()
+                .clearQuery();
+            // The opening click clears focus after the dropdown returns from onMousePressed.
+            focusSearch = true;
+        }
     }
 
     // MUI2 keeps the menu of a removed dropdown open, or open until its closing animation ends, and a click meanwhile
@@ -182,6 +216,11 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         T current = getValue().getValue();
         if (!Objects.equals(current, shown)) setValue(current, false);
         if (isOpen() && (!isAvailable() || !areAncestorsEnabled())) closeMenu(false);
+        if (focusSearch) {
+            focusSearch = false;
+            if (isOpen() && search.input()
+                .isValid()) getContext().focus(search.input());
+        }
     }
 
     /**
@@ -201,9 +240,17 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
     }
 
     @Override
+    public void closeMenu(boolean soft) {
+        super.closeMenu(soft);
+        if (!isOpen() && search != null) search.cancel();
+    }
+
+    @Override
     public void deleteMenu() {
         if (isValid() && isOpen()) closeMenu(false);
         super.deleteMenu();
+        search = null;
+        focusSearch = false;
     }
 
     @Override
@@ -215,7 +262,8 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         IValue<T> value = getValue();
         if (value == null || choices.isEmpty()) return false;
         int index = Math.max(0, choices.indexOf(value.getValue()));
-        setValue(choices.get(Math.floorMod(index - sign, choices.size())), true);
+        int delta = ascendingWheel ? sign : -sign;
+        setValue(choices.get(Math.floorMod(index + delta, choices.size())), true);
         return true;
     }
 
@@ -261,11 +309,88 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
             .childPadding(2);
         if (icon != null) row.child(
             new ItemDrawable(icon).asWidget()
+                .addTooltipLine(name)
                 .size(OPTION_HEIGHT, OPTION_HEIGHT));
+        // ScrollingTextWidget resets its delay while building the overflow tooltip.
         return row.child(
             new ScrollingTextWidget(IKey.str(name)).alignment(alignment)
+                .tooltipBuilder(tooltip -> tooltip.showUpTimer(0))
                 .expanded()
                 .heightRel(1f));
+    }
+
+    /** Pins a filter above the scrolling options. Filtering never changes the bound selection. */
+    public CycleDropdown<T> searchable(String hint, String noResults, Function<String, Predicate<T>> filter) {
+        return searchResults(hint, noResults, text -> {
+            Predicate<T> matches = filter.apply(text);
+            return option -> matches.test(option) ? option : null;
+        });
+    }
+
+    /** Resolves each grouped option to its matching value, or null to hide it. Only a selection commits the value. */
+    public CycleDropdown<T> searchResults(String hint, String noResults, Function<String, UnaryOperator<T>> resolve) {
+        return searchAsync(hint, noResults, (text, options) -> {
+            UnaryOperator<T> match = resolve.apply(text);
+            List<T> results = new ObjectArrayList<>();
+            for (T option : options) {
+                T result = match.apply(option);
+                if (result != null) results.add(result);
+            }
+            return CompletableFuture.completedFuture(results);
+        });
+    }
+
+    /** The filter may reorder or narrow the options and resolve each group to one selectable result. */
+    public CycleDropdown<T> searchAsync(String hint, String noResults,
+        BiFunction<String, List<T>, CompletableFuture<List<T>>> filter) {
+        this.searchHint = hint;
+        this.noResults = noResults;
+        this.filter = filter;
+        deleteMenu();
+        return this;
+    }
+
+    private void addSearch(Menu<?> menu, ListWidget<?, ?> list) {
+        List<T> displayed = new ObjectArrayList<>(choices);
+        TextWidget<?> empty = IKey.str(noResults)
+            .asWidget();
+        search = new SearchResults<>(searchHint, filter, values -> {
+            for (int i = 0; i < displayed.size(); i++) {
+                ButtonWidget<?> row = (ButtonWidget<?>) list.getChildren()
+                    .get(i);
+                row.setEnabled(i < values.size());
+                if (i >= values.size()) continue;
+                T result = values.get(i);
+                if (Objects.equals(displayed.get(i), result)) continue;
+                displayed.set(i, result);
+                row.child(valueToWidget(result, false));
+            }
+            empty.setEnabled(values.isEmpty());
+            if (menu.isValid()) {
+                list.getScrollData()
+                    .scrollTo(list.getScrollArea(), 0);
+                menu.scheduleResize();
+            }
+        }, value -> {
+            setValue(value, true);
+            closeMenu(false);
+        });
+        search.options(choices);
+        for (int i = 0; i < displayed.size(); i++) {
+            int index = i;
+            ButtonWidget<?> row = (ButtonWidget<?>) list.getChildren()
+                .get(i);
+            row.onMousePressed(button -> search.select(displayed.get(index)));
+        }
+        list.top(AE2Theme.TEXT_FIELD_HEIGHT + 2);
+        menu.child(
+            search.input()
+                .widthRel(1f)
+                .height(AE2Theme.TEXT_FIELD_HEIGHT));
+        menu.child(
+            empty.widthRel(1f)
+                .height(OPTION_HEIGHT)
+                .top(AE2Theme.TEXT_FIELD_HEIGHT + 2));
     }
 
     @Override
@@ -274,8 +399,11 @@ public class CycleDropdown<T> extends DropdownWidget<T, CycleDropdown<T>>
         if (menuWidth > getArea().width) menu.width(menuWidth)
             .right(0);
         MUI2Fixes.menuPadding(menu, AE2Look.of(this));
-        for (IWidget child : menu.getChildren())
-            if (child instanceof ListWidget<?, ?>list) MUI2Fixes.noScrollShadows(list);
+        if (menu.getChildren()
+            .get(0) instanceof ListWidget<?, ?>list) {
+            MUI2Fixes.noScrollShadows(list);
+            if (filter != null) addSearch(menu, list);
+        }
         return menu;
     }
 }

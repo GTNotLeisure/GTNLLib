@@ -7,7 +7,6 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -52,20 +51,14 @@ public class AE2ThemeLoader {
      */
     public static List<AE2Variant> load(IResourceManager resources) {
         Map<String, AE2Variant> loaded = new LinkedHashMap<>();
-        Set<String> reserved = new HashSet<>();
-        for (AE2Variant variant : AE2Variant.values()) {
-            loaded.put(variant.id, variant);
-            reserved.add(variant.id);
-            reserved.add(variant.menuId);
-        }
-        Set<String> builtInIds = Set.copyOf(reserved);
+        for (AE2Variant variant : AE2Variant.values()) loaded.put(variant.id, variant);
         Set<String> ids = indexes(resources);
+        Set<String> reserved = new HashSet<>(AE2Variant.BUILT_IN_IDS);
         reserved.addAll(ids);
         Map<String, Definition> definitions = new LinkedHashMap<>();
-        Map<String, String> menus = new HashMap<>();
         for (String id : ids) {
             try {
-                if (builtInIds.contains(id))
+                if (AE2Variant.BUILT_IN_IDS.contains(id))
                     throw new JsonParseException("Cannot replace a built-in panel or menu identifier");
                 ResourceLocation name = location(id);
                 ResourceLocation source = new ResourceLocation(
@@ -76,9 +69,7 @@ public class AE2ThemeLoader {
                 String menu = text(json, "menu", id + "_menu");
                 location(parent);
                 location(menu);
-                if (reserved.contains(menu) || menus.containsKey(menu))
-                    throw new JsonParseException("Menu identifier is already reserved: " + menu);
-                menus.put(menu, id);
+                if (!reserved.add(menu)) throw new JsonParseException("Menu identifier is already reserved: " + menu);
                 definitions.put(id, new Definition(json, parent, menu));
             } catch (IOException | RuntimeException error) {
                 GTNLLib.LOG.warn("Could not read AE2 theme '{}': {}", id, error.getMessage());

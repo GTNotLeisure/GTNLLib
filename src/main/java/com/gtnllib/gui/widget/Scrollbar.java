@@ -17,6 +17,10 @@ import com.cleanroommc.modularui.widget.sizer.Unit.Measure;
 import com.gtnllib.gui.theme.AE2Theme;
 import com.gtnllib.gui.theme.ae2.AE2Look;
 
+/**
+ * A standalone control for a position owned by the caller. It does not extend MUI2's {@code ScrollWidget}
+ * because the caller renders the visible rows and this control has no scrolling children.
+ */
 public class Scrollbar extends Widget<Scrollbar> implements Interactable {
 
     private static final int BORDER = 1, PLAIN_MIN_HANDLE = 8;

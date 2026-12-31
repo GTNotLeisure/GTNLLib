@@ -13,6 +13,7 @@ gtnllib.gui.config.client.enable_text_effects.tooltip=Render animated text effec
 gtnllib.gui.config.client.enable_typewriter=Typewriter Text
 gtnllib.gui.config.client.enable_typewriter.tooltip=Type marked text one character at a time when it appears. When disabled, it shows in full at once.
 gtnllib.gui.number_entry.invalid=Not a valid number
+gtnllib.gui.number_entry.precision=Use at most %s decimal places
 gtnllib.gui.number_entry.whole=Only whole numbers are allowed
 gtnllib.gui.number_entry.min=Minimum is %s
 gtnllib.gui.number_entry.max=Maximum is %s

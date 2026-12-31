@@ -9,6 +9,8 @@ import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.NotNull;
 import org.lwjgl.opengl.GL11;
 
+import com.cleanroommc.modularui.api.drawable.IDrawable;
+import com.cleanroommc.modularui.api.drawable.ITextLine;
 import com.cleanroommc.modularui.api.widget.IWidget;
 import com.cleanroommc.modularui.api.widget.Interactable;
 import com.cleanroommc.modularui.drawable.GuiDraw;
@@ -52,6 +54,16 @@ public class ListRow extends ParentWidget<ListRow> implements Interactable, IAva
         height(AE2ListRowPainter.ROW_HEIGHT);
         tooltipAutoUpdate(true);
         tooltipBuilder(tooltip -> { if (cut) tooltip.addLine(label.get()); });
+    }
+
+    @Override
+    public ListRow addTooltipLine(IDrawable line) {
+        return tooltipBuilder(tooltip -> tooltip.addLine(line));
+    }
+
+    @Override
+    public ListRow addTooltipLine(ITextLine line) {
+        return tooltipBuilder(tooltip -> tooltip.addLine(line));
     }
 
     /**

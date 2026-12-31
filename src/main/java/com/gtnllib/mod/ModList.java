@@ -308,7 +308,7 @@ public enum ModList implements IMod, ITargetMod {
     MouseTweaks("MouseTweaks", "Mouse Tweaks", false),
     MouseSideButtonFix("msbf", "MouseSideButtonFix", false),
     MrTJPCore("MrTJPCoreMod", "MrTJPCore", false),
-    MyCTMLib("MyCTMLib", "MyCTMLib", "com.github.wohaopa.MyCTMLib.core.EarlyCoreMod", false),
+    MyCTMLib("myctmlib", "MyCTMLib", "com.github.wohaopa.myCtmLib.core.EarlyCoreMod", false),
     Natura("Natura", "Natura", false),
     NaturesCompass("naturescompass", "Nature's Compass", false),
     Navigator("navigator", "Navigator", "com.gtnewhorizons.navigator.core.NavigatorCore", false),

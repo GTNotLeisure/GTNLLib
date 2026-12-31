@@ -17,6 +17,7 @@ import com.gtnewhorizon.gtnhlib.config.Config.RangeInt;
 import com.gtnewhorizon.gtnhlib.config.ConfigException;
 import com.gtnewhorizon.gtnhlib.config.ConfigurationManager;
 import com.gtnllib.GTNLLib;
+import com.gtnllib.gui.theme.PaletteThemes;
 
 @Config(
     modid = GTNLLib.MODID,
@@ -79,6 +80,13 @@ public class GTNLLibConfig {
         if (config == null) return;
         Property property = config.getCategory(CATEGORY)
             .get(THEME);
-        if (property != null) property.setValidValues(ids.toArray(new String[0]));
+        if (property == null) return;
+        String selected = property.getString();
+        String[] choices = ids.stream()
+            .map(PaletteThemes::configurationValue)
+            .toArray(String[]::new);
+        property.setValidValues(choices);
+        String configured = PaletteThemes.configurationValue(selected);
+        if (!configured.equals(selected)) property.set(configured);
     }
 }

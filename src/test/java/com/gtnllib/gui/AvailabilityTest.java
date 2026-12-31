@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import com.cleanroommc.modularui.api.UpOrDown;
 import com.cleanroommc.modularui.api.widget.Interactable.Result;
+import com.cleanroommc.modularui.screen.ModularPanel;
 import com.cleanroommc.modularui.value.BoolValue;
 import com.cleanroommc.modularui.value.IntValue;
 import com.cleanroommc.modularui.widget.ParentWidget;
@@ -158,7 +159,13 @@ public class AvailabilityTest {
 
     private static class Probe extends Widget<Probe> {
 
+        private final ModularPanel panel = ModularPanel.defaultPanel("wheel_probe");
         private boolean below;
+
+        @Override
+        public ModularPanel getParent() {
+            return panel;
+        }
 
         @Override
         public boolean isBelowMouseFor(int ticks) {

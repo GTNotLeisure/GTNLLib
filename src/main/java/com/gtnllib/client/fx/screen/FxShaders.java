@@ -17,6 +17,7 @@ public class FxShaders {
     static final ShaderEffect GLOW = shader("glow");
     static final ShaderEffect BLUR = shader("blur");
     static final ShaderEffect FROSTED = shader("frosted");
+    static final ShaderEffect SNAPSHOT = shader("snapshot");
 
     private static ShaderEffect shader(String name) {
         return new ShaderEffect(VERTEX, new ResourceLocation(GTNLLib.MODID, ROOT + name + ".frag.glsl"));
